@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, Star, Heart, BarChart3, Bell, Search, Menu, LogOut, Moon, Zap, TrendingUp, Eye } from 'lucide-react';
 import { useState } from 'react';
 import { motion } from 'framer-motion';
+import LiveScoreCard from '@/components/LiveScoreCard';
 
 const container = {
   hidden: {},
@@ -226,79 +227,19 @@ export default function Index() {
           </div>
 
           {/* Right Featured Match */}
-          <motion.div
-            animate={{
-              y: [0, -10, 0],
-            }}
-            transition={{
-              duration: 4,
-              repeat: Infinity,
-              ease: "easeInOut",
-            }}
-            className="bg-[#141d2f] rounded-lg p-6 relative overflow-hidden border border-[#1e2940]"
-          >
-            <div className="absolute inset-0 opacity-5" style={{backgroundImage: 'url("data:image/svg+xml,%3Csvg width="60" height="60" viewBox="0 0 60 60" xmlns="http://www.w3.org/2000/svg"%3E%3Cg fill="none" fill-rule="evenodd"%3E%3Cg fill="%23ffffff" fill-opacity="0.5"%3E%3Cpath d="M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z"/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")'}} />
-            
-            <div className="relative z-10">
-              <div className="flex items-center justify-between mb-4">
-                <span className="text-xs text-[#00ff88] font-bold">LIVE - 77'</span>
-                <div className="flex items-center gap-2">
-                  <motion.div
-                    animate={{
-                      scale: [1, 1.3, 1],
-                      opacity: [1, 0.5, 1],
-                    }}
-                    transition={{
-                      duration: 1.5,
-                      repeat: Infinity,
-                    }}
-                    className="w-3 h-3 rounded-full bg-red-500"
-                  />
-                  <span className="text-red-500 font-bold">LIVE</span>
-                </div>
-              </div>
-
-              <div className="text-center mb-6">
-                <div className="flex items-center justify-center gap-4 mb-4">
-                  <div className="text-center">
-                    <div className="w-16 h-16 bg-gradient-to-br from-red-600 to-red-700 rounded-lg flex items-center justify-center mb-2">
-                      <span className="text-2xl">🔴</span>
-                    </div>
-                    <h4 className="font-bold">Arsenal</h4>
-                  </div>
-                  <div>
-                    <div className="text-4xl font-bold mb-2">2 - 1</div>
-                    <div className="text-xs text-gray-400">HT 1-0</div>
-                  </div>
-                  <div className="text-center">
-                    <div className="w-16 h-16 bg-gradient-to-br from-blue-600 to-blue-700 rounded-lg flex items-center justify-center mb-2">
-                      <span className="text-2xl">🔵</span>
-                    </div>
-                    <h4 className="font-bold">Chelsea</h4>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2 text-sm mb-6">
-                <div className="flex items-center justify-between">
-                  <span>12' - Martin Odegaard</span>
-                  <span className="text-[#00ff88]">⚽</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span>45+2' - Bukayo Saka</span>
-                  <span className="text-[#00ff88]">⚽</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span>49' - N. Jackson</span>
-                  <span className="text-[#00ff88]">⚽</span>
-                </div>
-              </div>
-
-              <button className="w-full py-3 bg-[#00ff88] text-black font-bold rounded hover:bg-[#00e67e] transition flex items-center justify-center gap-2">
-                <Eye className="w-4 h-4" /> Watch Live
-              </button>
-            </div>
-          </motion.div>
+          <LiveScoreCard
+            homeTeam="Arsenal"
+            awayTeam="Chelsea"
+            homeLogo="🔴"
+            awayLogo="🔵"
+            homeScore={2}
+            awayScore={1}
+            minute={77}
+            possessionHome={55}
+            possessionAway={45}
+            shotsHome={8}
+            shotsAway={6}
+          />
         </div>
 
         {/* Three Column Layout */}
