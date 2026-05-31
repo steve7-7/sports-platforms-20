@@ -1,5 +1,6 @@
 import LiveScoreCard from '@/components/LiveScoreCard';
 import MatchTimeline from '@/components/MatchTimeline';
+import TopScorersWidget from '@/components/TopScorersWidget';
 
 export default function Dashboard() {
   return (
@@ -94,34 +95,40 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className="grid lg:grid-cols-2 gap-6">
-          <LiveScoreCard
-            homeTeam="Bayern Munich"
-            awayTeam="Borussia Dortmund"
-            homeLogo="⚪"
-            awayLogo="🟡"
-            homeScore={2}
-            awayScore={2}
-            minute={67}
-            possessionHome={55}
-            possessionAway={45}
-            shotsHome={9}
-            shotsAway={10}
-          />
+        <div className="grid lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2 space-y-6">
+            <LiveScoreCard
+              homeTeam="Bayern Munich"
+              awayTeam="Borussia Dortmund"
+              homeLogo="⚪"
+              awayLogo="🟡"
+              homeScore={2}
+              awayScore={2}
+              minute={67}
+              possessionHome={55}
+              possessionAway={45}
+              shotsHome={9}
+              shotsAway={10}
+            />
 
-          <LiveScoreCard
-            homeTeam="Paris Saint-Germain"
-            awayTeam="Monaco"
-            homeLogo="🔴"
-            awayLogo="⚪"
-            homeScore={4}
-            awayScore={1}
-            minute={90}
-            possessionHome={65}
-            possessionAway={35}
-            shotsHome={18}
-            shotsAway={6}
-          />
+            <LiveScoreCard
+              homeTeam="Paris Saint-Germain"
+              awayTeam="Monaco"
+              homeLogo="🔴"
+              awayLogo="⚪"
+              homeScore={4}
+              awayScore={1}
+              minute={90}
+              possessionHome={65}
+              possessionAway={35}
+              shotsHome={18}
+              shotsAway={6}
+            />
+          </div>
+
+          <div>
+            <TopScorersWidget />
+          </div>
         </div>
       </main>
 
