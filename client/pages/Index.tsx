@@ -176,12 +176,23 @@ export default function Index() {
                     { home: 'BAR', away: 'RMA', score: '0 - 0', time: '71\'' },
                     { home: 'MIL', away: 'INT', score: '1 - 1', time: '65\'' },
                   ].map((match, i) => (
-                    <div key={i} className="bg-[#0a1128] rounded p-3 min-w-[120px] text-center text-sm">
+                    <motion.div
+                      key={i}
+                      whileHover={{
+                        y: -8,
+                        scale: 1.02,
+                      }}
+                      transition={{
+                        type: "spring",
+                        stiffness: 400,
+                      }}
+                      className="bg-[#0a1128] rounded p-3 min-w-[120px] text-center text-sm"
+                    >
                       <div className="mb-2">
                         <div className="font-bold text-xs mb-1">{match.time}</div>
                         <div className="text-xs text-gray-400 mb-1">{match.home} {match.score} {match.away}</div>
                       </div>
-                    </div>
+                    </motion.div>
                   ))}
                 </div>
               </div>
@@ -189,13 +200,36 @@ export default function Index() {
           </div>
 
           {/* Right Featured Match */}
-          <div className="bg-[#141d2f] rounded-lg p-6 relative overflow-hidden border border-[#1e2940]">
+          <motion.div
+            animate={{
+              y: [0, -10, 0],
+            }}
+            transition={{
+              duration: 4,
+              repeat: Infinity,
+              ease: "easeInOut",
+            }}
+            className="bg-[#141d2f] rounded-lg p-6 relative overflow-hidden border border-[#1e2940]"
+          >
             <div className="absolute inset-0 opacity-5" style={{backgroundImage: 'url("data:image/svg+xml,%3Csvg width="60" height="60" viewBox="0 0 60 60" xmlns="http://www.w3.org/2000/svg"%3E%3Cg fill="none" fill-rule="evenodd"%3E%3Cg fill="%23ffffff" fill-opacity="0.5"%3E%3Cpath d="M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z"/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")'}} />
             
             <div className="relative z-10">
               <div className="flex items-center justify-between mb-4">
                 <span className="text-xs text-[#00ff88] font-bold">LIVE - 77'</span>
-                <span className="text-red-500 font-bold">● LIVE</span>
+                <div className="flex items-center gap-2">
+                  <motion.div
+                    animate={{
+                      scale: [1, 1.3, 1],
+                      opacity: [1, 0.5, 1],
+                    }}
+                    transition={{
+                      duration: 1.5,
+                      repeat: Infinity,
+                    }}
+                    className="w-3 h-3 rounded-full bg-red-500"
+                  />
+                  <span className="text-red-500 font-bold">LIVE</span>
+                </div>
               </div>
 
               <div className="text-center mb-6">
@@ -238,7 +272,7 @@ export default function Index() {
                 <Eye className="w-4 h-4" /> Watch Live
               </button>
             </div>
-          </div>
+          </motion.div>
         </div>
 
         {/* Three Column Layout */}
