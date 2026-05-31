@@ -1,6 +1,8 @@
 import { motion } from "framer-motion";
+import { useNavigate } from "react-router-dom";
 
 interface LiveScoreCardProps {
+  id?: string;
   homeTeam: string;
   awayTeam: string;
   homeLogo: string;
@@ -15,6 +17,7 @@ interface LiveScoreCardProps {
 }
 
 export default function LiveScoreCard({
+  id = "1",
   homeTeam,
   awayTeam,
   homeLogo,
@@ -27,6 +30,7 @@ export default function LiveScoreCard({
   shotsHome,
   shotsAway,
 }: LiveScoreCardProps) {
+  const navigate = useNavigate();
   return (
     <motion.div
       whileHover={{
@@ -144,12 +148,14 @@ export default function LiveScoreCard({
       {/* ACTIONS */}
       <div className="mt-8 flex gap-3">
         <button
+          onClick={() => navigate(`/match/${id}`)}
           className="flex-1 bg-[#00ff88] hover:bg-[#00e67e] text-black py-3 rounded-lg font-semibold transition"
         >
           Match Center
         </button>
 
         <button
+          onClick={() => navigate(`/match/${id}`)}
           className="flex-1 border border-[#1e2940] hover:bg-[#0a1128] py-3 rounded-lg transition"
         >
           Statistics

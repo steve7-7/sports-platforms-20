@@ -228,6 +228,7 @@ export default function Index() {
 
           {/* Right Featured Match */}
           <LiveScoreCard
+            id="1"
             homeTeam="Arsenal"
             awayTeam="Chelsea"
             homeLogo="🔴"

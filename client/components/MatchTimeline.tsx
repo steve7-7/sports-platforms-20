@@ -1,62 +1,43 @@
 import TimelineEvent from "./TimelineEvent";
 
-interface Event {
+interface TimelineEventData {
   minute: number;
-  type: "goal" | "yellow" | "red" | "substitution";
+  type: "goal" | "yellow" | "red" | "substitution" | "var" | "penalty" | "ownGoal" | "missedPenalty";
   team: string;
   player?: string;
   playerOut?: string;
   playerIn?: string;
+  assist?: string;
 }
 
 interface MatchTimelineProps {
-  events?: Event[];
+  events: TimelineEventData[];
 }
 
-const defaultEvents: Event[] = [
-  {
-    minute: 12,
-    type: "goal",
-    team: "Arsenal",
-    player: "Saka",
-  },
-  {
-    minute: 28,
-    type: "yellow",
-    team: "Chelsea",
-    player: "Enzo Fernandez",
-  },
-  {
-    minute: 60,
-    type: "substitution",
-    team: "Arsenal",
-    playerOut: "Martinelli",
-    playerIn: "Trossard",
-  },
-  {
-    minute: 72,
-    type: "goal",
-    team: "Arsenal",
-    player: "Odegaard",
-  },
-];
-
-export default function MatchTimeline({ events = defaultEvents }: MatchTimelineProps) {
+export default function MatchTimeline({
+  events,
+}: MatchTimelineProps) {
   return (
-    <div className="bg-[#141d2f] rounded-xl p-6 border border-[#1e2940]">
-      <h2 className="text-xl font-bold mb-6">
+    <div className="bg-slate-900/50 rounded-2xl p-8 border border-slate-800">
+      <h2 className="text-2xl font-bold mb-8">
         Match Timeline
       </h2>
 
       <div className="relative">
-        <div className="absolute left-8 top-0 bottom-0 w-[2px] bg-[#1e2940]" />
+        <div className="absolute left-8 top-0 bottom-0 w-[2px] bg-gradient-to-b from-slate-700 to-slate-900" />
 
-        {events.map((event, index) => (
-          <TimelineEvent
-            key={index}
-            event={event}
-          />
-        ))}
+        {events.length > 0 ? (
+          events.map((event, index) => (
+            <TimelineEvent
+              key={index}
+              event={event}
+            />
+          ))
+        ) : (
+          <p className="text-slate-400 text-center py-8">
+            No match events yet
+          </p>
+        )}
       </div>
     </div>
   );
