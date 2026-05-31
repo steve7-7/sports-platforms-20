@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, Star, Heart, BarChart3, Bell, Search, Menu, 
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import LiveScoreCard from '@/components/LiveScoreCard';
+import SportsNewsSection from '@/components/SportsNewsSection';
 
 const container = {
   hidden: {},
@@ -491,6 +492,9 @@ export default function Index() {
             </div>
           ))}
         </div>
+
+        {/* Sports News Section */}
+        <SportsNewsSection />
       </main>
 
       {/* Footer */}
