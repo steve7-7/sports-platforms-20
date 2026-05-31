@@ -2,6 +2,33 @@ import { ChevronLeft, ChevronRight, Star, Heart, BarChart3, Bell, Search, Menu, 
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 
+const container = {
+  hidden: {},
+  show: {
+    transition: {
+      staggerChildren: 0.15,
+    },
+  },
+};
+
+const item = {
+  hidden: {
+    opacity: 0,
+    y: 40,
+  },
+  show: {
+    opacity: 1,
+    y: 0,
+  },
+};
+
+const stats = [
+  { id: 1, value: '54', label: 'MATCHES' },
+  { id: 2, value: '12', label: 'LEAGUES' },
+  { id: 3, value: '98', label: 'EVENTS' },
+  { id: 4, value: '2.5M+', label: 'USERS' },
+];
+
 export default function Index() {
   const [activeTab, setActiveTab] = useState('all');
 
@@ -114,24 +141,23 @@ export default function Index() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-4 gap-4">
-                  <div className="bg-[#0a1128] rounded p-3">
-                    <div className="text-2xl font-bold text-[#00ff88]">54</div>
-                    <div className="text-xs text-gray-400">MATCHES</div>
-                  </div>
-                  <div className="bg-[#0a1128] rounded p-3">
-                    <div className="text-2xl font-bold text-[#00ff88]">12</div>
-                    <div className="text-xs text-gray-400">LEAGUES</div>
-                  </div>
-                  <div className="bg-[#0a1128] rounded p-3">
-                    <div className="text-2xl font-bold text-[#00ff88]">98</div>
-                    <div className="text-xs text-gray-400">LEAGUES</div>
-                  </div>
-                  <div className="bg-[#0a1128] rounded p-3">
-                    <div className="text-2xl font-bold text-[#00ff88]">2.5M+</div>
-                    <div className="text-xs text-gray-400">USERS</div>
-                  </div>
-                </div>
+                <motion.div
+                  variants={container}
+                  initial="hidden"
+                  animate="show"
+                  className="grid grid-cols-4 gap-5"
+                >
+                  {stats.map((stat) => (
+                    <motion.div
+                      key={stat.id}
+                      variants={item}
+                      className="bg-[#0a1128] rounded-lg p-4"
+                    >
+                      <div className="text-2xl font-bold text-[#00ff88]">{stat.value}</div>
+                      <div className="text-xs text-gray-400">{stat.label}</div>
+                    </motion.div>
+                  ))}
+                </motion.div>
               </div>
             </div>
 
