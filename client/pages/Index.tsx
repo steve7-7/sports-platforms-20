@@ -306,7 +306,19 @@ export default function Index() {
                 { icon: '⚪', name: 'Ligue 1', count: '18 Teams' },
                 { icon: '🔴', name: 'MLS', count: '28 Teams' },
               ].map((league, i) => (
-                <div key={i} className="bg-[#141d2f] rounded p-3 flex items-center justify-between hover:bg-[#1e2940] transition cursor-pointer">
+                <motion.div
+                  key={i}
+                  initial={{ x: -100, opacity: 0 }}
+                  whileInView={{
+                    x: 0,
+                    opacity: 1,
+                  }}
+                  viewport={{ once: true }}
+                  transition={{
+                    duration: 0.6,
+                  }}
+                  className="bg-[#141d2f] rounded p-3 flex items-center justify-between hover:bg-[#1e2940] transition cursor-pointer"
+                >
                   <div className="flex items-center gap-3">
                     <span className="text-2xl">{league.icon}</span>
                     <div>
@@ -315,7 +327,7 @@ export default function Index() {
                     </div>
                   </div>
                   <ChevronRight className="w-4 h-4 text-gray-400" />
-                </div>
+                </motion.div>
               ))}
             </div>
           </div>
