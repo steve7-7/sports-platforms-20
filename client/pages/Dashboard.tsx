@@ -1,4 +1,5 @@
 import LiveScoreCard from '@/components/LiveScoreCard';
+import MatchTimeline from '@/components/MatchTimeline';
 
 export default function Dashboard() {
   return (
@@ -13,49 +14,87 @@ export default function Dashboard() {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 py-12">
+        <div className="grid lg:grid-cols-3 gap-6 mb-12">
+          <div className="lg:col-span-2">
+            <div className="grid gap-6">
+              <LiveScoreCard
+                homeTeam="Arsenal"
+                awayTeam="Chelsea"
+                homeLogo="🔴"
+                awayLogo="🔵"
+                homeScore={2}
+                awayScore={1}
+                minute={72}
+                possessionHome={58}
+                possessionAway={42}
+                shotsHome={15}
+                shotsAway={8}
+              />
+
+              <MatchTimeline
+                events={[
+                  {
+                    minute: 12,
+                    type: "goal",
+                    team: "Arsenal",
+                    player: "Saka",
+                  },
+                  {
+                    minute: 28,
+                    type: "yellow",
+                    team: "Chelsea",
+                    player: "Enzo Fernandez",
+                  },
+                  {
+                    minute: 60,
+                    type: "substitution",
+                    team: "Arsenal",
+                    playerOut: "Martinelli",
+                    playerIn: "Trossard",
+                  },
+                  {
+                    minute: 72,
+                    type: "goal",
+                    team: "Arsenal",
+                    player: "Odegaard",
+                  },
+                ]}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-6">
+            <LiveScoreCard
+              homeTeam="Real Madrid"
+              awayTeam="Barcelona"
+              homeLogo="⚪"
+              awayLogo="🔵"
+              homeScore={3}
+              awayScore={2}
+              minute={84}
+              possessionHome={48}
+              possessionAway={52}
+              shotsHome={11}
+              shotsAway={13}
+            />
+
+            <LiveScoreCard
+              homeTeam="Manchester City"
+              awayTeam="Liverpool"
+              homeLogo="🔵"
+              awayLogo="🔴"
+              homeScore={1}
+              awayScore={0}
+              minute={45}
+              possessionHome={62}
+              possessionAway={38}
+              shotsHome={12}
+              shotsAway={5}
+            />
+          </div>
+        </div>
+
         <div className="grid lg:grid-cols-2 gap-6">
-          <LiveScoreCard
-            homeTeam="Arsenal"
-            awayTeam="Chelsea"
-            homeLogo="🔴"
-            awayLogo="🔵"
-            homeScore={2}
-            awayScore={1}
-            minute={72}
-            possessionHome={58}
-            possessionAway={42}
-            shotsHome={15}
-            shotsAway={8}
-          />
-
-          <LiveScoreCard
-            homeTeam="Real Madrid"
-            awayTeam="Barcelona"
-            homeLogo="⚪"
-            awayLogo="🔵"
-            homeScore={3}
-            awayScore={2}
-            minute={84}
-            possessionHome={48}
-            possessionAway={52}
-            shotsHome={11}
-            shotsAway={13}
-          />
-
-          <LiveScoreCard
-            homeTeam="Manchester City"
-            awayTeam="Liverpool"
-            homeLogo="🔵"
-            awayLogo="🔴"
-            homeScore={1}
-            awayScore={0}
-            minute={45}
-            possessionHome={62}
-            possessionAway={38}
-            shotsHome={12}
-            shotsAway={5}
-          />
-
           <LiveScoreCard
             homeTeam="Bayern Munich"
             awayTeam="Borussia Dortmund"
@@ -68,6 +107,20 @@ export default function Dashboard() {
             possessionAway={45}
             shotsHome={9}
             shotsAway={10}
+          />
+
+          <LiveScoreCard
+            homeTeam="Paris Saint-Germain"
+            awayTeam="Monaco"
+            homeLogo="🔴"
+            awayLogo="⚪"
+            homeScore={4}
+            awayScore={1}
+            minute={90}
+            possessionHome={65}
+            possessionAway={35}
+            shotsHome={18}
+            shotsAway={6}
           />
         </div>
       </main>
