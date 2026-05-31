@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { motion } from 'framer-motion';
 import LiveScoreCard from '@/components/LiveScoreCard';
 import SportsNewsSection from '@/components/SportsNewsSection';
+import LeagueGrid from '@/components/LeagueGrid';
 
 const container = {
   hidden: {},
@@ -495,6 +496,9 @@ export default function Index() {
 
         {/* Sports News Section */}
         <SportsNewsSection />
+
+        {/* League Grid */}
+        <LeagueGrid />
       </main>
 
       {/* Footer */}
