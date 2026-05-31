@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Star, Heart, BarChart3, Bell, Search, Menu, LogOut, Moon, Zap, TrendingUp, Eye } from 'lucide-react';
 import { useState } from 'react';
+import { motion } from 'framer-motion';
 
 export default function Index() {
   const [activeTab, setActiveTab] = useState('all');
@@ -79,10 +80,20 @@ export default function Index() {
               
               <div className="relative z-10">
                 <div className="flex items-start justify-between mb-8">
-                  <div>
-                    <h1 className="text-5xl font-bold mb-2">Every Score.</h1>
-                    <h2 className="text-5xl font-bold text-[#00ff88]">Every Moment.</h2>
-                  </div>
+                  <motion.div
+                    initial={{ opacity: 0, y: 80 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: 0.8,
+                      ease: "easeOut",
+                    }}
+                  >
+                    <h1 className="text-7xl font-black mb-2">
+                      Every Score.
+                      <br />
+                      <span className="text-[#00ff88]">Every Moment.</span>
+                    </h1>
+                  </motion.div>
                   <div className="text-right">
                     <div className="flex items-center gap-2 text-sm text-gray-400 mb-4">
                       <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse"></span>
