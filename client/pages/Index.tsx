@@ -4,6 +4,8 @@ import { motion } from 'framer-motion';
 import LiveScoreCard from '@/components/LiveScoreCard';
 import SportsNewsSection from '@/components/SportsNewsSection';
 import LeagueGrid from '@/components/LeagueGrid';
+import LeagueStandings from '@/components/LeagueStandings';
+import TopScorers from '@/components/TopScorers';
 
 const container = {
   hidden: {},
@@ -499,6 +501,12 @@ export default function Index() {
 
         {/* League Grid */}
         <LeagueGrid />
+
+        {/* League Standings */}
+        <LeagueStandings />
+
+        {/* Top Scorers */}
+        <TopScorers />
       </main>
 
       {/* Footer */}
