@@ -168,51 +168,46 @@ export default function Index() {
                 <button className="text-[#00ff88] text-sm hover:underline">View all</button>
               </div>
               <div className="bg-[#141d2f] rounded-lg overflow-hidden">
-                <div className="flex">
-                  {/* Match cards - duplicated for infinite scroll */}
-                  {[0, 1].map((_, iteration) => {
-                    const matches = [
-                      { id: 'ars-psg', home: 'ARS', away: 'PSG', score: '2 - 1', time: '77\'' },
-                      { id: 'mci-new', home: 'MCI', away: 'NEW', score: '1 - 0', time: '68\'' },
-                      { id: 'bar-rma', home: 'BAR', away: 'RMA', score: '0 - 0', time: '71\'' },
-                      { id: 'mil-int', home: 'MIL', away: 'INT', score: '1 - 1', time: '65\'' },
-                    ];
-                    return (
-                      <motion.div
-                        key={iteration}
-                        animate={{
-                          x: ["-0%", "-100%"],
-                        }}
-                        transition={{
-                          duration: 20,
-                          repeat: Infinity,
-                          ease: "linear",
-                        }}
-                        className="flex gap-6 whitespace-nowrap p-4"
-                      >
-                        {matches.map((match) => (
-                          <motion.div
-                            key={match.id}
-                            whileHover={{
-                              y: -8,
-                              scale: 1.02,
-                            }}
-                            transition={{
-                              type: "spring",
-                              stiffness: 400,
-                            }}
-                            className="bg-[#0a1128] rounded p-3 min-w-[120px] text-center text-sm flex-shrink-0"
-                          >
-                            <div className="mb-2">
-                              <div className="font-bold text-xs mb-1">{match.time}</div>
-                              <div className="text-xs text-gray-400 mb-1">{match.home} {match.score} {match.away}</div>
-                            </div>
-                          </motion.div>
-                        ))}
-                      </motion.div>
-                    );
-                  })}
-                </div>
+                <motion.div
+                  animate={{
+                    x: ["-0%", "-100%"],
+                  }}
+                  transition={{
+                    duration: 20,
+                    repeat: Infinity,
+                    ease: "linear",
+                  }}
+                  className="flex gap-6 whitespace-nowrap p-4"
+                >
+                  {[
+                    { id: 'ars-psg', home: 'ARS', away: 'PSG', score: '2 - 1', time: '77\'' },
+                    { id: 'mci-new', home: 'MCI', away: 'NEW', score: '1 - 0', time: '68\'' },
+                    { id: 'bar-rma', home: 'BAR', away: 'RMA', score: '0 - 0', time: '71\'' },
+                    { id: 'mil-int', home: 'MIL', away: 'INT', score: '1 - 1', time: '65\'' },
+                    { id: 'ars-psg-2', home: 'ARS', away: 'PSG', score: '2 - 1', time: '77\'' },
+                    { id: 'mci-new-2', home: 'MCI', away: 'NEW', score: '1 - 0', time: '68\'' },
+                    { id: 'bar-rma-2', home: 'BAR', away: 'RMA', score: '0 - 0', time: '71\'' },
+                    { id: 'mil-int-2', home: 'MIL', away: 'INT', score: '1 - 1', time: '65\'' },
+                  ].map((match) => (
+                    <motion.div
+                      key={match.id}
+                      whileHover={{
+                        y: -8,
+                        scale: 1.02,
+                      }}
+                      transition={{
+                        type: "spring",
+                        stiffness: 400,
+                      }}
+                      className="bg-[#0a1128] rounded p-3 min-w-[120px] text-center text-sm flex-shrink-0"
+                    >
+                      <div className="mb-2">
+                        <div className="font-bold text-xs mb-1">{match.time}</div>
+                        <div className="text-xs text-gray-400 mb-1">{match.home} {match.score} {match.away}</div>
+                      </div>
+                    </motion.div>
+                  ))}
+                </motion.div>
               </div>
             </div>
           </div>
