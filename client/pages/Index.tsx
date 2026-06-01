@@ -48,7 +48,35 @@ export default function Index() {
                 S
               </div>
               <div className="flex flex-col">
-                <span className="font-bold text-lg">ScoreHub</span>
+                <motion.span
+                  animate={{
+                    backgroundPosition: [
+                      "0% 50%",
+                      "100% 50%",
+                      "0% 50%",
+                    ],
+                  }}
+                  transition={{
+                    duration: 10,
+                    repeat: Infinity,
+                    ease: "linear",
+                  }}
+                  style={{
+                    backgroundSize: "300% 300%",
+                  }}
+                  className="
+                    font-bold
+                    text-lg
+                    bg-gradient-to-r
+                    from-cyan-400
+                    via-green-400
+                    to-blue-500
+                    text-transparent
+                    bg-clip-text
+                  "
+                >
+                  ScoreHub
+                </motion.span>
                 <span className="text-xs text-gray-400">Every Score, Every Moment</span>
               </div>
             </div>
@@ -231,20 +259,31 @@ export default function Index() {
           </div>
 
           {/* Right Featured Match */}
-          <LiveScoreCard
-            id="1"
-            homeTeam="Arsenal"
-            awayTeam="Chelsea"
-            homeLogo="🔴"
-            awayLogo="🔵"
-            homeScore={2}
-            awayScore={1}
-            minute={77}
-            possessionHome={55}
-            possessionAway={45}
-            shotsHome={8}
-            shotsAway={6}
-          />
+          <motion.div
+            animate={{
+              y: [0, -10, 0],
+            }}
+            transition={{
+              duration: 4,
+              repeat: Infinity,
+              ease: "easeInOut",
+            }}
+          >
+            <LiveScoreCard
+              id="1"
+              homeTeam="Arsenal"
+              awayTeam="Chelsea"
+              homeLogo="🔴"
+              awayLogo="🔵"
+              homeScore={2}
+              awayScore={1}
+              minute={77}
+              possessionHome={55}
+              possessionAway={45}
+              shotsHome={8}
+              shotsAway={6}
+            />
+          </motion.div>
         </div>
 
         {/* Three Column Layout */}
