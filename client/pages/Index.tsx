@@ -340,7 +340,7 @@ export default function Index() {
             <div className="space-y-2 mb-4">
               <div className="flex gap-2">
                 {['All', 'Live', 'HT', 'Today', 'Favorites', '...'].map((tab, i) => (
-                  <button key={i} className={`px-3 py-1 rounded text-sm ${tab === 'All' ? 'bg-[#00ff88] text-black font-bold' : 'bg-[#141d2f] hover:bg-[#1e2940]'}`}>
+                  <button key={i} className={`px-3 py-1 rounded text-base ${tab === 'All' ? 'bg-[#00ff88] text-black font-bold' : 'bg-[#141d2f] hover:bg-[#1e2940]'}`}>
                     {tab}
                   </button>
                 ))}
