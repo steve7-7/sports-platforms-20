@@ -1,4 +1,6 @@
 import { motion } from "framer-motion";
+import { Swiper, SwiperSlide } from "swiper/react";
+import "swiper/css";
 import LeagueCard from "./LeagueCard";
 
 interface League {
@@ -77,21 +79,6 @@ const leagues: League[] = [
   },
 ];
 
-const container = {
-  hidden: { opacity: 0 },
-  show: {
-    opacity: 1,
-    transition: {
-      staggerChildren: 0.1,
-    },
-  },
-};
-
-const item = {
-  hidden: { opacity: 0, y: 20 },
-  show: { opacity: 1, y: 0 },
-};
-
 export default function LeagueGrid() {
   return (
     <section className="max-w-7xl mx-auto px-4 py-16">
@@ -109,26 +96,46 @@ export default function LeagueGrid() {
         </p>
       </motion.div>
 
-      <motion.div
-        variants={container}
-        initial="hidden"
-        whileInView="show"
-        viewport={{ once: true }}
-        className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6"
-      >
-        {leagues.map((league) => (
-          <motion.div key={league.name} variants={item}>
-            <LeagueCard
-              name={league.name}
-              country={league.country}
-              logo={league.logo}
-              season={league.season}
-              matches={league.matches}
-              liveMatches={league.liveMatches}
-            />
-          </motion.div>
-        ))}
-      </motion.div>
+      <div className="relative">
+        <Swiper
+          spaceBetween={20}
+          slidesPerView={1.2}
+          breakpoints={{
+            640: {
+              slidesPerView: 1.5,
+            },
+            768: {
+              slidesPerView: 2,
+            },
+            1024: {
+              slidesPerView: 3,
+            },
+            1200: {
+              slidesPerView: 4,
+            },
+          }}
+          className="league-swiper"
+        >
+          {leagues.map((league) => (
+            <SwiperSlide key={league.name}>
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+              >
+                <LeagueCard
+                  name={league.name}
+                  country={league.country}
+                  logo={league.logo}
+                  season={league.season}
+                  matches={league.matches}
+                  liveMatches={league.liveMatches}
+                />
+              </motion.div>
+            </SwiperSlide>
+          ))}
+        </Swiper>
+      </div>
     </section>
   );
 }

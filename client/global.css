@@ -98,3 +98,31 @@
     @apply border-[#1e2940];
   }
 }
+
+/* Swiper Carousel Styles */
+.league-swiper {
+  padding: 0 !important;
+  overflow: visible;
+}
+
+.swiper-slide {
+  width: auto !important;
+}
+
+.swiper-slide-active {
+  @apply z-10;
+}
+
+.swiper-wrapper {
+  @apply pb-0;
+}
+
+/* Remove default pagination styling */
+.swiper-pagination {
+  display: none;
+}
+
+.swiper-button-next,
+.swiper-button-prev {
+  display: none;
+}
