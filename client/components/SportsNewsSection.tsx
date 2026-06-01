@@ -161,9 +161,18 @@ export default function SportsNewsSection() {
       <div className="grid lg:grid-cols-3 gap-8">
         {/* FEATURED ARTICLE */}
         <motion.article
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
+          initial={{
+            opacity: 0,
+            scale: 0.9,
+          }}
+          whileInView={{
+            opacity: 1,
+            scale: 1,
+          }}
           viewport={{ once: true }}
+          transition={{
+            duration: 0.5,
+          }}
           whileHover={{ y: -6 }}
           className="
             lg:col-span-2
@@ -237,10 +246,19 @@ export default function SportsNewsSection() {
           {latest.map((item, index) => (
             <motion.article
               key={item.id}
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
+              initial={{
+                opacity: 0,
+                scale: 0.9,
+              }}
+              whileInView={{
+                opacity: 1,
+                scale: 1,
+              }}
               viewport={{ once: true }}
-              transition={{ delay: index * 0.1 }}
+              transition={{
+                duration: 0.5,
+                delay: index * 0.1,
+              }}
               whileHover={{
                 x: 6,
               }}
