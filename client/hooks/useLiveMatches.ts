@@ -1,0 +1,48 @@
+import { useEffect, useState } from 'react';
+
+export interface Match {
+  id: string;
+  homeTeam: string;
+  awayTeam: string;
+  homeScore: number;
+  awayScore: number;
+  minute: number;
+  status: 'live' | 'finished' | 'upcoming';
+  possessionHome?: number;
+  possessionAway?: number;
+  shotsHome?: number;
+  shotsAway?: number;
+}
+
+export function useLiveMatches(refreshInterval = 30000) {
+  const [matches, setMatches] = useState<Match[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchMatches = async () => {
+    try {
+      setLoading(true);
+      const res = await fetch('/api/live-matches');
+      if (!res.ok) throw new Error('Failed to fetch matches');
+      const data = await res.json();
+      setMatches(data);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unknown error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchMatches();
+
+    const interval = setInterval(() => {
+      fetchMatches();
+    }, refreshInterval);
+
+    return () => clearInterval(interval);
+  }, [refreshInterval]);
+
+  return { matches, loading, error, refetch: fetchMatches };
+}

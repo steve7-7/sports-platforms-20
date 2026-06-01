@@ -1,5 +1,8 @@
 import { motion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
+import { useState } from "react";
+import FavoriteButton from "./FavoriteButton";
+import MatchStatsPreview from "./MatchStatsPreview";
 
 interface LiveScoreCardProps {
   id?: string;
@@ -31,6 +34,8 @@ export default function LiveScoreCard({
   shotsAway,
 }: LiveScoreCardProps) {
   const navigate = useNavigate();
+  const [showStats, setShowStats] = useState(false);
+
   return (
     <motion.div
       whileHover={{
@@ -66,6 +71,8 @@ export default function LiveScoreCard({
         <span className="text-gray-400">
           {minute}'
         </span>
+
+        <FavoriteButton matchId={id} />
       </div>
 
       {/* TEAMS */}
@@ -102,48 +109,14 @@ export default function LiveScoreCard({
       </div>
 
       {/* STATS */}
-      <div className="mt-8 space-y-5">
-
-        {/* Possession */}
-        <div>
-          <div className="flex justify-between mb-2 text-sm text-gray-400">
-            <span>{possessionHome}%</span>
-            <span>Possession</span>
-            <span>{possessionAway}%</span>
-          </div>
-
-          <div className="h-2 bg-[#0a1128] rounded-full overflow-hidden">
-            <div
-              className="h-full bg-cyan-500"
-              style={{
-                width: `${possessionHome}%`,
-              }}
-            />
-          </div>
-        </div>
-
-        {/* Shots */}
-        <div>
-          <div className="flex justify-between mb-2 text-sm text-gray-400">
-            <span>{shotsHome}</span>
-            <span>Shots</span>
-            <span>{shotsAway}</span>
-          </div>
-
-          <div className="h-2 bg-[#0a1128] rounded-full overflow-hidden">
-            <div
-              className="h-full bg-green-500"
-              style={{
-                width: `${
-                  (shotsHome /
-                    (shotsHome + shotsAway)) *
-                  100
-                }%`,
-              }}
-            />
-          </div>
-        </div>
-      </div>
+      {showStats && (
+        <MatchStatsPreview
+          possessionHome={possessionHome}
+          possessionAway={possessionAway}
+          shotsHome={shotsHome}
+          shotsAway={shotsAway}
+        />
+      )}
 
       {/* ACTIONS */}
       <div className="mt-8 flex gap-3">
@@ -155,10 +128,10 @@ export default function LiveScoreCard({
         </button>
 
         <button
-          onClick={() => navigate(`/match/${id}`)}
+          onClick={() => setShowStats(!showStats)}
           className="flex-1 border border-[#1e2940] hover:bg-[#0a1128] py-3 rounded-lg transition"
         >
-          Statistics
+          {showStats ? 'Hide' : 'Show'} Stats
         </button>
       </div>
     </motion.div>
