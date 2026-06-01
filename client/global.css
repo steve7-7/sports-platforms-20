@@ -12,15 +12,15 @@ body {
   @apply bg-background text-white;
 }
 
-::webkit-scrollbar {
+::-webkit-scrollbar {
   width: 10px;
 }
 
-::webkit-scrollbar-track {
+::-webkit-scrollbar-track {
   background: #0d1523;
 }
 
-::webkit-scrollbar-thumb {
+::-webkit-scrollbar-thumb {
   background: #00e5a8;
   border-radius: 999px;
 }
