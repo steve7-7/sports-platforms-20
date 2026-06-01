@@ -1,102 +1,28 @@
-/** @import must precede all other statements */
 @import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap");
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  /**
-   * Tailwind CSS theme - ScoreHub Sports Website
-   * Dark theme with bright cyan/green accent colors
-   * tailwind.config.ts expects the following color variables to be expressed as HSL values.
-  */
-  :root {
-    --background: 210 40% 4%;
-    --foreground: 210 40% 98%;
-
-    --card: 210 40% 8%;
-    --card-foreground: 210 40% 98%;
-
-    --popover: 210 40% 8%;
-    --popover-foreground: 210 40% 98%;
-
-    --primary: 162 100% 50%;
-    --primary-foreground: 210 40% 4%;
-
-    --secondary: 200 100% 50%;
-    --secondary-foreground: 210 40% 4%;
-
-    --muted: 210 40% 25%;
-    --muted-foreground: 210 40% 70%;
-
-    --accent: 162 100% 50%;
-    --accent-foreground: 210 40% 4%;
-
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-
-    --border: 210 40% 15%;
-    --input: 210 40% 15%;
-    --ring: 162 100% 50%;
-
-    --radius: 0.5rem;
-
-    --sidebar-background: 210 40% 8%;
-    --sidebar-foreground: 210 40% 98%;
-    --sidebar-primary: 162 100% 50%;
-    --sidebar-primary-foreground: 210 40% 4%;
-    --sidebar-accent: 162 100% 50%;
-    --sidebar-accent-foreground: 210 40% 4%;
-    --sidebar-border: 210 40% 15%;
-    --sidebar-ring: 162 100% 50%;
-  }
+html {
+  scroll-behavior: smooth;
 }
 
-@layer base {
-  * {
-    @apply border-border;
-  }
+body {
+  @apply bg-background text-white;
+}
 
-  body {
-    @apply bg-background text-foreground;
-  }
+::webkit-scrollbar {
+  width: 10px;
+}
 
-  :where(p, span, li, h1, h2, h3, h4, h5, h6, a, button, label, td, th) {
-    overflow-wrap: anywhere;
-    word-break: break-word;
-  }
+::webkit-scrollbar-track {
+  background: #0d1523;
+}
 
-  pre,
-  code {
-    overflow-x: auto;
-    white-space: pre;
-  }
-
-  /* ScoreHub specific styles */
-  .bg-dark-primary {
-    @apply bg-[#0a1128];
-  }
-
-  .bg-dark-secondary {
-    @apply bg-[#141d2f];
-  }
-
-  .bg-neon-green {
-    @apply bg-[#00ff88];
-  }
-
-  .text-neon-green {
-    @apply text-[#00ff88];
-  }
-
-  .text-gray-muted {
-    @apply text-[#8b92a9];
-  }
-
-  .border-dark {
-    @apply border-[#1e2940];
-  }
+::webkit-scrollbar-thumb {
+  background: #00e5a8;
+  border-radius: 999px;
 }
 
 /* Swiper Carousel Styles */
