@@ -2,6 +2,7 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import { handleDemo } from "./routes/demo";
+import { getMatchesHandler, getLiveMatchesHandler } from "./routes/matches";
 
 export function createServer() {
   const app = express();
@@ -18,6 +19,10 @@ export function createServer() {
   });
 
   app.get("/api/demo", handleDemo);
+
+  // Sports API routes
+  app.get("/api/matches", getMatchesHandler);
+  app.get("/api/live-matches", getLiveMatchesHandler);
 
   return app;
 }

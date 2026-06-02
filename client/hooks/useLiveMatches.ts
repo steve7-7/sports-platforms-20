@@ -25,10 +25,16 @@ export function useLiveMatches(refreshInterval = 30000) {
       const res = await fetch('/api/live-matches');
       if (!res.ok) throw new Error('Failed to fetch matches');
       const data = await res.json();
-      setMatches(data);
+
+      // Handle both array response and object response
+      const matchesArray = Array.isArray(data) ? data : data.matches || [];
+      setMatches(matchesArray);
       setError(null);
     } catch (err) {
+      console.error('Error fetching live matches:', err);
       setError(err instanceof Error ? err.message : 'Unknown error');
+      // Return empty array on error instead of keeping stale data
+      setMatches([]);
     } finally {
       setLoading(false);
     }
