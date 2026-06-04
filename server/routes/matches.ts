@@ -46,7 +46,13 @@ export const getMatchesHandler: RequestHandler = async (req, res) => {
     const matches: Match[] = data
       .filter((match: any) => {
         const status = match.state?.description || '';
-        return status === 'LIVE' || status === 'HALFTIME' || status === 'ONGOING';
+        // Include live, first/second half, and upcoming matches
+        return status === 'LIVE' ||
+               status === 'HALFTIME' ||
+               status === 'ONGOING' ||
+               status === 'First half' ||
+               status === 'Second half' ||
+               status === 'Not started';
       })
       .map((match: any) => ({
         id: match.id?.toString() || Math.random().toString(),
@@ -109,10 +115,23 @@ export const getLiveMatchesHandler: RequestHandler = async (req, res) => {
     const { data } = await response.json();
     console.log(`[LIVE MATCHES] Total matches from API: ${data.length}`);
 
+    // Log match statuses to debug
+    const statuses = data.map((m: any) => m.state?.description).reduce((acc: any, status: any) => {
+      acc[status] = (acc[status] || 0) + 1;
+      return acc;
+    }, {});
+    console.log('[LIVE MATCHES] Available statuses:', statuses);
+
     const liveMatches: Match[] = data
       .filter((match: any) => {
         const status = match.state?.description || '';
-        return status === 'LIVE' || status === 'HALFTIME' || status === 'ONGOING';
+        // Include live, first/second half, and upcoming matches
+        return status === 'LIVE' ||
+               status === 'HALFTIME' ||
+               status === 'ONGOING' ||
+               status === 'First half' ||
+               status === 'Second half' ||
+               status === 'Not started';
       })
       .map((match: any) => ({
         id: match.id?.toString() || Math.random().toString(),
@@ -130,58 +149,7 @@ export const getLiveMatchesHandler: RequestHandler = async (req, res) => {
         shotsAway: match.state?.liveData?.shots?.current?.[1],
       }));
 
-    console.log(`[LIVE MATCHES] Returning ${liveMatches.length} live matches`);
-
-    // If no live matches, provide demo data for development
-    if (liveMatches.length === 0) {
-      console.log('[LIVE MATCHES] No live matches found, returning demo data');
-      const demoMatches: Match[] = [
-        {
-          id: 'demo-1',
-          homeTeam: 'Arsenal',
-          awayTeam: 'Chelsea',
-          homeScore: 2,
-          awayScore: 1,
-          minute: 72,
-          status: 'live',
-          league: 'Premier League',
-          possessionHome: 58,
-          possessionAway: 42,
-          shotsHome: 8,
-          shotsAway: 6,
-        },
-        {
-          id: 'demo-2',
-          homeTeam: 'Manchester City',
-          awayTeam: 'Liverpool',
-          homeScore: 1,
-          awayScore: 0,
-          minute: 45,
-          status: 'live',
-          league: 'Premier League',
-          possessionHome: 62,
-          possessionAway: 38,
-          shotsHome: 12,
-          shotsAway: 5,
-        },
-        {
-          id: 'demo-3',
-          homeTeam: 'Real Madrid',
-          awayTeam: 'Barcelona',
-          homeScore: 3,
-          awayScore: 2,
-          minute: 84,
-          status: 'live',
-          league: 'La Liga',
-          possessionHome: 48,
-          possessionAway: 52,
-          shotsHome: 11,
-          shotsAway: 13,
-        },
-      ];
-      return res.json(demoMatches);
-    }
-
+    console.log(`[LIVE MATCHES] Returning ${liveMatches.length} matches`);
     res.json(liveMatches);
   } catch (error) {
     console.error('Error fetching live matches:', error);
