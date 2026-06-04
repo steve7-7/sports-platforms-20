@@ -8,8 +8,10 @@ interface LiveScoreCardProps {
   id?: string;
   homeTeam: string;
   awayTeam: string;
-  homeLogo: string;
-  awayLogo: string;
+  homeLogo?: string;
+  awayLogo?: string;
+  homeTeamLogo?: string;
+  awayTeamLogo?: string;
   homeScore: number;
   awayScore: number;
   minute: number;
@@ -25,6 +27,8 @@ export default function LiveScoreCard({
   awayTeam,
   homeLogo,
   awayLogo,
+  homeTeamLogo,
+  awayTeamLogo,
   homeScore,
   awayScore,
   minute,
@@ -35,6 +39,9 @@ export default function LiveScoreCard({
 }: LiveScoreCardProps) {
   const navigate = useNavigate();
   const [showStats, setShowStats] = useState(false);
+
+  const homeLogoUrl = homeTeamLogo || homeLogo;
+  const awayLogoUrl = awayTeamLogo || awayLogo;
 
   return (
     <motion.div
@@ -78,8 +85,12 @@ export default function LiveScoreCard({
       {/* TEAMS */}
       <div className="flex items-center justify-between">
         <div className="text-center">
-          <div className="w-16 h-16 mx-auto mb-2 flex items-center justify-center text-3xl">
-            {homeLogo}
+          <div className="w-16 h-16 mx-auto mb-2 flex items-center justify-center text-3xl bg-[#0a1128] rounded-lg overflow-hidden">
+            {homeLogoUrl ? (
+              <img src={homeLogoUrl} alt={homeTeam} className="w-full h-full object-cover" />
+            ) : (
+              homeLogo || '⚽'
+            )}
           </div>
 
           <p className="mt-2 font-semibold text-sm">
@@ -98,8 +109,12 @@ export default function LiveScoreCard({
         </div>
 
         <div className="text-center">
-          <div className="w-16 h-16 mx-auto mb-2 flex items-center justify-center text-3xl">
-            {awayLogo}
+          <div className="w-16 h-16 mx-auto mb-2 flex items-center justify-center text-3xl bg-[#0a1128] rounded-lg overflow-hidden">
+            {awayLogoUrl ? (
+              <img src={awayLogoUrl} alt={awayTeam} className="w-full h-full object-cover" />
+            ) : (
+              awayLogo || '⚽'
+            )}
           </div>
 
           <p className="mt-2 font-semibold text-sm">

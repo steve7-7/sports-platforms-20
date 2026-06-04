@@ -17,6 +17,10 @@ export interface Match {
   possessionAway?: number;
   shotsHome?: number;
   shotsAway?: number;
+  homeTeamLogo?: string;
+  awayTeamLogo?: string;
+  homeTeamFlag?: string;
+  awayTeamFlag?: string;
 }
 
 export const getMatchesHandler: RequestHandler = async (req, res) => {
@@ -68,6 +72,10 @@ export const getMatchesHandler: RequestHandler = async (req, res) => {
         possessionAway: match.state?.liveData?.possession?.[1],
         shotsHome: match.state?.liveData?.shots?.current?.[0],
         shotsAway: match.state?.liveData?.shots?.current?.[1],
+        homeTeamLogo: match.homeTeam?.logo,
+        awayTeamLogo: match.awayTeam?.logo,
+        homeTeamFlag: match.homeTeam?.countryFlag,
+        awayTeamFlag: match.awayTeam?.countryFlag,
       }));
 
     res.json({
@@ -147,6 +155,10 @@ export const getLiveMatchesHandler: RequestHandler = async (req, res) => {
         possessionAway: match.state?.liveData?.possession?.[1],
         shotsHome: match.state?.liveData?.shots?.current?.[0],
         shotsAway: match.state?.liveData?.shots?.current?.[1],
+        homeTeamLogo: match.homeTeam?.logo,
+        awayTeamLogo: match.awayTeam?.logo,
+        homeTeamFlag: match.homeTeam?.countryFlag,
+        awayTeamFlag: match.awayTeam?.countryFlag,
       }));
 
     console.log(`[LIVE MATCHES] Returning ${liveMatches.length} matches`);

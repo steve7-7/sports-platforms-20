@@ -248,13 +248,25 @@ export default function Index() {
                           type: "spring",
                           stiffness: 400,
                         }}
-                        className="bg-[#0a1128] rounded p-3 min-w-[120px] text-center text-sm flex-shrink-0"
+                        className="bg-[#0a1128] rounded p-3 min-w-[140px] text-center text-sm flex-shrink-0"
                       >
                         <div className="mb-2">
-                          <div className="font-bold text-xs mb-1">{match.minute}'</div>
-                          <div className="text-xs text-gray-400 mb-1">
-                            {match.homeTeam.slice(0, 3).toUpperCase()} {match.homeScore} - {match.awayScore}{' '}
-                            {match.awayTeam.slice(0, 3).toUpperCase()}
+                          <div className="font-bold text-xs mb-2">{match.minute}'</div>
+                          <div className="flex gap-1 justify-center mb-2">
+                            {match.homeTeamLogo ? (
+                              <img src={match.homeTeamLogo} alt={match.homeTeam} className="w-5 h-5 object-cover rounded" />
+                            ) : (
+                              <span className="text-xs">{match.homeTeam.slice(0, 2).toUpperCase()}</span>
+                            )}
+                            <span className="text-xs font-bold">{match.homeScore}</span>
+                          </div>
+                          <div className="flex gap-1 justify-center">
+                            <span className="text-xs font-bold">{match.awayScore}</span>
+                            {match.awayTeamLogo ? (
+                              <img src={match.awayTeamLogo} alt={match.awayTeam} className="w-5 h-5 object-cover rounded" />
+                            ) : (
+                              <span className="text-xs">{match.awayTeam.slice(0, 2).toUpperCase()}</span>
+                            )}
                           </div>
                         </div>
                       </motion.div>
@@ -289,6 +301,8 @@ export default function Index() {
                 awayTeam={matches[0].awayTeam}
                 homeLogo="⚽"
                 awayLogo="⚽"
+                homeTeamLogo={matches[0].homeTeamLogo}
+                awayTeamLogo={matches[0].awayTeamLogo}
                 homeScore={matches[0].homeScore}
                 awayScore={matches[0].awayScore}
                 minute={matches[0].minute}
@@ -383,15 +397,21 @@ export default function Index() {
                     className="bg-[#141d2f] rounded p-3 border border-[#1e2940] hover:border-[#00ff88] transition"
                   >
                     <div className="text-xs text-gray-400 mb-2 uppercase font-semibold">{match.league || 'Football'}</div>
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="flex-1">
+                    <div className="flex items-center justify-between mb-2 gap-2">
+                      <div className="flex items-center flex-1 gap-1 min-w-0">
+                        {match.homeTeamLogo ? (
+                          <img src={match.homeTeamLogo} alt={match.homeTeam} className="w-4 h-4 object-cover rounded flex-shrink-0" />
+                        ) : null}
                         <div className="text-xs font-bold truncate">{match.homeTeam}</div>
                       </div>
-                      <span className="text-[#00ff88] font-bold mx-2">{match.homeScore}</span>
-                      <span className="text-gray-400 text-xs">-</span>
-                      <span className="text-[#00ff88] font-bold mx-2">{match.awayScore}</span>
-                      <div className="flex-1 text-right">
-                        <div className="text-xs font-bold truncate">{match.awayTeam}</div>
+                      <span className="text-[#00ff88] font-bold flex-shrink-0">{match.homeScore}</span>
+                      <span className="text-gray-400 text-xs flex-shrink-0">-</span>
+                      <span className="text-[#00ff88] font-bold flex-shrink-0">{match.awayScore}</span>
+                      <div className="flex items-center flex-1 justify-end gap-1 min-w-0">
+                        <div className="text-xs font-bold truncate text-right">{match.awayTeam}</div>
+                        {match.awayTeamLogo ? (
+                          <img src={match.awayTeamLogo} alt={match.awayTeam} className="w-4 h-4 object-cover rounded flex-shrink-0" />
+                        ) : null}
                       </div>
                     </div>
                     <div className="flex items-center justify-between text-xs text-gray-400">
