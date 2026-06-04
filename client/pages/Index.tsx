@@ -6,6 +6,7 @@ import SportsNewsSection from '@/components/SportsNewsSection';
 import LeagueGrid from '@/components/LeagueGrid';
 import LeagueStandings from '@/components/LeagueStandings';
 import TopScorers from '@/components/TopScorers';
+import HeroSection from '@/components/HeroSection';
 import { useLiveMatches } from '@/hooks/useLiveMatches';
 import MatchSkeleton from '@/components/MatchSkeleton';
 
@@ -133,195 +134,13 @@ export default function Index() {
         </div>
       </header>
 
+      <HeroSection />
+
       <main className="max-w-7xl mx-auto px-4 py-8">
-        {/* Hero Section */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
-          {/* Left Hero Content */}
-          <div className="lg:col-span-2">
-            <div className="bg-gradient-to-br from-[#141d2f] to-[#0a1128] rounded-lg p-8 mb-6 relative overflow-hidden">
-              <div className="absolute inset-0 opacity-10 bg-center" style={{backgroundImage: 'url("data:image/svg+xml,%3Csvg width="60" height="60" viewBox="0 0 60 60" xmlns="http://www.w3.org/2000/svg"%3E%3Cg fill="none" fill-rule="evenodd"%3E%3Cg fill="%23ffffff" fill-opacity="0.1"%3E%3Cpath d="M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z"/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")'}} />
-
-              <motion.div
-                animate={{
-                  scale: [1, 1.2, 1],
-                  opacity: [0.3, 0.6, 0.3],
-                }}
-                transition={{
-                  duration: 8,
-                  repeat: Infinity,
-                  ease: "easeInOut",
-                }}
-                className="absolute top-0 right-0 w-[500px] h-[500px] rounded-full bg-cyan-500/20 blur-[150px]"
-              />
-              
-              <div className="relative z-10">
-                <div className="flex items-start justify-between mb-8">
-                  <motion.div
-                    initial={{ opacity: 0, y: 80 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{
-                      duration: 0.8,
-                      ease: "easeOut",
-                    }}
-                  >
-                    <h1 className="text-7xl font-black mb-2">
-                      Every Score.
-                      <br />
-                      <span className="text-[#00ff88]">Every Moment.</span>
-                    </h1>
-                  </motion.div>
-                  <div className="text-right">
-                    <div className="flex items-center gap-2 text-sm text-gray-400 mb-4">
-                      <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse"></span>
-                      <span>UEFA Champions League</span>
-                    </div>
-                    <span className="text-xs font-bold px-2 py-1 bg-red-500 text-white rounded">● LIVE</span>
-                  </div>
-                </div>
-
-                <p className="text-gray-300 mb-6">Real-time live scores, stats, fixtures and results from your favorite leagues and teams.</p>
-
-                <div className="flex gap-4 mb-8">
-                  <button className="px-6 py-3 bg-[#00ff88] text-black font-bold rounded hover:bg-[#00e67e] transition flex items-center gap-2">
-                    <Zap className="w-4 h-4" /> Live Scores
-                  </button>
-                  <button className="px-6 py-3 bg-[#141d2f] text-white font-bold rounded hover:bg-[#1e2940] transition">
-                    Upcoming Fixtures
-                  </button>
-                </div>
-
-                <motion.div
-                  variants={container}
-                  initial="hidden"
-                  animate="show"
-                  className="grid grid-cols-4 gap-5"
-                >
-                  {stats.map((stat) => (
-                    <motion.div
-                      key={stat.id}
-                      variants={item}
-                      className="bg-[#0a1128] rounded-lg p-4"
-                    >
-                      <div className="text-2xl font-bold text-[#00ff88]">{stat.value}</div>
-                      <div className="text-xs text-gray-400">{stat.label}</div>
-                    </motion.div>
-                  ))}
-                </motion.div>
-              </div>
-            </div>
-
-            {/* Live Now */}
-            <div>
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-xl font-bold">● Live Now</h3>
-                <button className="text-[#00ff88] text-sm hover:underline">
-                  View all ({matches.length})
-                </button>
-              </div>
-              <div className="bg-[#141d2f] rounded-lg overflow-hidden">
-                {loading ? (
-                  <div className="flex gap-6 whitespace-nowrap p-4">
-                    {[1, 2, 3, 4].map((i) => (
-                      <div key={i} className="bg-[#0a1128] rounded p-3 min-w-[120px] h-12 animate-pulse" />
-                    ))}
-                  </div>
-                ) : matches.length > 0 ? (
-                  <motion.div
-                    animate={{
-                      x: ["-0%", "-100%"],
-                    }}
-                    transition={{
-                      duration: 20,
-                      repeat: Infinity,
-                      ease: "linear",
-                    }}
-                    className="flex gap-6 whitespace-nowrap p-4"
-                  >
-                    {[...matches, ...matches].map((match, i) => (
-                      <motion.div
-                        key={`${match.id}-${i}`}
-                        whileHover={{
-                          y: -8,
-                          scale: 1.02,
-                        }}
-                        transition={{
-                          type: "spring",
-                          stiffness: 400,
-                        }}
-                        className="bg-[#0a1128] rounded p-3 min-w-[140px] text-center text-sm flex-shrink-0"
-                      >
-                        <div className="mb-2">
-                          <div className="font-bold text-xs mb-2">{match.minute}'</div>
-                          <div className="flex gap-1 justify-center mb-2">
-                            {match.homeTeamLogo ? (
-                              <img src={match.homeTeamLogo} alt={match.homeTeam} className="w-5 h-5 object-cover rounded" />
-                            ) : (
-                              <span className="text-xs">{match.homeTeam.slice(0, 2).toUpperCase()}</span>
-                            )}
-                            <span className="text-xs font-bold">{match.homeScore}</span>
-                          </div>
-                          <div className="flex gap-1 justify-center">
-                            <span className="text-xs font-bold">{match.awayScore}</span>
-                            {match.awayTeamLogo ? (
-                              <img src={match.awayTeamLogo} alt={match.awayTeam} className="w-5 h-5 object-cover rounded" />
-                            ) : (
-                              <span className="text-xs">{match.awayTeam.slice(0, 2).toUpperCase()}</span>
-                            )}
-                          </div>
-                        </div>
-                      </motion.div>
-                    ))}
-                  </motion.div>
-                ) : (
-                  <div className="p-4 text-center text-gray-400 text-sm">
-                    {error ? 'Error loading matches' : 'No live matches available'}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Right Featured Match */}
-          <motion.div
-            animate={{
-              y: [0, -10, 0],
-            }}
-            transition={{
-              duration: 4,
-              repeat: Infinity,
-              ease: "easeInOut",
-            }}
-          >
-            {loading ? (
-              <MatchSkeleton />
-            ) : matches.length > 0 ? (
-              <LiveScoreCard
-                id={matches[0].id}
-                homeTeam={matches[0].homeTeam}
-                awayTeam={matches[0].awayTeam}
-                homeLogo="⚽"
-                awayLogo="⚽"
-                homeTeamLogo={matches[0].homeTeamLogo}
-                awayTeamLogo={matches[0].awayTeamLogo}
-                homeScore={matches[0].homeScore}
-                awayScore={matches[0].awayScore}
-                minute={matches[0].minute}
-                possessionHome={matches[0].possessionHome || 50}
-                possessionAway={matches[0].possessionAway || 50}
-                shotsHome={matches[0].shotsHome || 0}
-                shotsAway={matches[0].shotsAway || 0}
-              />
-            ) : (
-              <div className="bg-[#141d2f] rounded-xl p-6 border border-[#1e2940] text-center">
-                <p className="text-gray-400">{error ? 'Error loading match' : 'No live matches'}</p>
-              </div>
-            )}
-          </motion.div>
-        </div>
 
 
         {/* Three Column Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-16">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-8">
           {/* Popular Leagues */}
           <div>
             <div className="flex items-center justify-between mb-4">
