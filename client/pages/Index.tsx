@@ -444,54 +444,75 @@ export default function Index() {
             </div>
           </div>
 
-          {/* Live Scores */}
+          {/* Live Scores - All Matches */}
           <div>
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold">Live Scores</h3>
-              <button className="text-[#00ff88] text-sm hover:underline">View all live matches →</button>
+              <div className="text-xs text-gray-400">{matches.length} matches</div>
             </div>
-            
+
             <div className="space-y-2 mb-4">
-              <div className="flex gap-2">
-                {['All', 'Live', 'HT', 'Today', 'Favorites', '...'].map((tab, i) => (
-                  <button key={i} className={`px-3 py-1 rounded text-base ${tab === 'All' ? 'bg-[#00ff88] text-black font-bold' : 'bg-[#141d2f] hover:bg-[#1e2940]'}`}>
+              <div className="flex gap-2 overflow-x-auto">
+                {['All', 'Live', 'HT', 'Today', 'Favorites'].map((tab, i) => (
+                  <button key={i} className={`px-3 py-1 rounded text-sm whitespace-nowrap ${tab === 'All' ? 'bg-[#00ff88] text-black font-bold' : 'bg-[#141d2f] hover:bg-[#1e2940]'}`}>
                     {tab}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="space-y-3">
-              {[
-                { league: 'UEFA Champions League', home: 'Arsenal', away: 'Chelsea', score: '2 - 1', time: '77\'', homeCode: 'ARS', awayCode: 'CHE' },
-                { league: 'Premier League', home: 'Manchester City', away: 'Newcastle United', score: '1 - 0', time: '62\'', homeCode: 'MCI', awayCode: 'NEW' },
-                { league: 'La Liga', home: 'Barcelona', away: 'Real Madrid', score: '0 - 0', time: '71\'', homeCode: 'BAR', awayCode: 'RMA' },
-                { league: 'Serie A', home: 'AC Milan', away: 'Inter Milan', score: '1 - 1', time: '65\'', homeCode: 'MIL', awayCode: 'INT' },
-                { league: 'Ligue 1', home: 'PSG', away: 'Lille', score: '2 - 0', time: '70\'', homeCode: 'PSG', awayCode: 'LIL' },
-              ].map((match, i) => (
-                <div key={i} className="bg-[#141d2f] rounded p-3 border border-[#1e2940] hover:border-[#00ff88] transition">
-                  <div className="text-xs text-gray-400 mb-2">{match.league}</div>
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                      <div className="w-6 h-6 bg-[#0a1128] rounded flex items-center justify-center text-xs font-bold">{match.homeCode}</div>
-                      <span className="text-sm font-bold">{match.home}</span>
+            {loading ? (
+              <div className="space-y-3">
+                {[1, 2, 3, 4, 5].map((i) => (
+                  <div key={i} className="bg-[#141d2f] rounded p-3 h-16 animate-pulse" />
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-3 max-h-[800px] overflow-y-auto">
+                {matches.map((match) => (
+                  <motion.div
+                    key={match.id}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    className="bg-[#141d2f] rounded p-3 border border-[#1e2940] hover:border-[#00ff88] transition"
+                  >
+                    <div className="text-xs text-gray-400 mb-2 uppercase font-semibold">{match.league || 'Football'}</div>
+                    <div className="flex items-center justify-between mb-2">
+                      <div className="flex-1">
+                        <div className="text-xs font-bold truncate">{match.homeTeam}</div>
+                      </div>
+                      <span className="text-[#00ff88] font-bold mx-2">{match.homeScore}</span>
+                      <span className="text-gray-400 text-xs">-</span>
+                      <span className="text-[#00ff88] font-bold mx-2">{match.awayScore}</span>
+                      <div className="flex-1 text-right">
+                        <div className="text-xs font-bold truncate">{match.awayTeam}</div>
+                      </div>
                     </div>
-                    <span className="text-[#00ff88] font-bold">{match.score}</span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold">{match.away}</span>
-                      <div className="w-6 h-6 bg-[#0a1128] rounded flex items-center justify-center text-xs font-bold">{match.awayCode}</div>
+                    <div className="flex items-center justify-between text-xs text-gray-400">
+                      <span>
+                        {match.status === 'live' ? (
+                          <span className="inline-flex items-center gap-1 text-red-400">
+                            <span className="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse" /> LIVE
+                          </span>
+                        ) : (
+                          <span>{match.minute}'</span>
+                        )}
+                      </span>
+                      <span>{match.status}</span>
+                      {match.possessionHome !== undefined && (
+                        <span>{match.possessionHome}% possession</span>
+                      )}
                     </div>
-                  </div>
-                  <div className="flex items-center justify-between text-xs text-gray-400">
-                    <span>62%</span>
-                    <span>{match.time}</span>
-                    <span>38%</span>
-                  </div>
-                </div>
-              ))}
-            </div>
+                  </motion.div>
+                ))}
+              </div>
+            )}
 
-            <button className="w-full mt-4 text-center text-[#00ff88] text-sm hover:underline">View All Live Matches →</button>
+            {!loading && matches.length === 0 && (
+              <div className="text-center py-8 text-gray-400">
+                <p>No matches available</p>
+              </div>
+            )}
           </div>
 
           {/* Standings & Stats */}
