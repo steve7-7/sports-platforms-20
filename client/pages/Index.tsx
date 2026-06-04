@@ -6,6 +6,8 @@ import SportsNewsSection from '@/components/SportsNewsSection';
 import LeagueGrid from '@/components/LeagueGrid';
 import LeagueStandings from '@/components/LeagueStandings';
 import TopScorers from '@/components/TopScorers';
+import { useLiveMatches } from '@/hooks/useLiveMatches';
+import MatchSkeleton from '@/components/MatchSkeleton';
 
 const container = {
   hidden: {},
@@ -36,6 +38,7 @@ const stats = [
 
 export default function Index() {
   const [activeTab, setActiveTab] = useState('all');
+  const { matches, loading, error } = useLiveMatches();
 
   return (
     <div className="min-h-screen bg-[#0a1128] text-white">
@@ -211,49 +214,57 @@ export default function Index() {
             <div>
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-xl font-bold">● Live Now</h3>
-                <button className="text-[#00ff88] text-sm hover:underline">View all</button>
+                <button className="text-[#00ff88] text-sm hover:underline">
+                  View all ({matches.length})
+                </button>
               </div>
               <div className="bg-[#141d2f] rounded-lg overflow-hidden">
-                <motion.div
-                  animate={{
-                    x: ["-0%", "-100%"],
-                  }}
-                  transition={{
-                    duration: 20,
-                    repeat: Infinity,
-                    ease: "linear",
-                  }}
-                  className="flex gap-6 whitespace-nowrap p-4"
-                >
-                  {[
-                    { id: 'ars-psg', home: 'ARS', away: 'PSG', score: '2 - 1', time: '77\'' },
-                    { id: 'mci-new', home: 'MCI', away: 'NEW', score: '1 - 0', time: '68\'' },
-                    { id: 'bar-rma', home: 'BAR', away: 'RMA', score: '0 - 0', time: '71\'' },
-                    { id: 'mil-int', home: 'MIL', away: 'INT', score: '1 - 1', time: '65\'' },
-                    { id: 'ars-psg-2', home: 'ARS', away: 'PSG', score: '2 - 1', time: '77\'' },
-                    { id: 'mci-new-2', home: 'MCI', away: 'NEW', score: '1 - 0', time: '68\'' },
-                    { id: 'bar-rma-2', home: 'BAR', away: 'RMA', score: '0 - 0', time: '71\'' },
-                    { id: 'mil-int-2', home: 'MIL', away: 'INT', score: '1 - 1', time: '65\'' },
-                  ].map((match) => (
-                    <motion.div
-                      key={match.id}
-                      whileHover={{
-                        y: -8,
-                        scale: 1.02,
-                      }}
-                      transition={{
-                        type: "spring",
-                        stiffness: 400,
-                      }}
-                      className="bg-[#0a1128] rounded p-3 min-w-[120px] text-center text-sm flex-shrink-0"
-                    >
-                      <div className="mb-2">
-                        <div className="font-bold text-xs mb-1">{match.time}</div>
-                        <div className="text-xs text-gray-400 mb-1">{match.home} {match.score} {match.away}</div>
-                      </div>
-                    </motion.div>
-                  ))}
-                </motion.div>
+                {loading ? (
+                  <div className="flex gap-6 whitespace-nowrap p-4">
+                    {[1, 2, 3, 4].map((i) => (
+                      <div key={i} className="bg-[#0a1128] rounded p-3 min-w-[120px] h-12 animate-pulse" />
+                    ))}
+                  </div>
+                ) : matches.length > 0 ? (
+                  <motion.div
+                    animate={{
+                      x: ["-0%", "-100%"],
+                    }}
+                    transition={{
+                      duration: 20,
+                      repeat: Infinity,
+                      ease: "linear",
+                    }}
+                    className="flex gap-6 whitespace-nowrap p-4"
+                  >
+                    {[...matches, ...matches].map((match, i) => (
+                      <motion.div
+                        key={`${match.id}-${i}`}
+                        whileHover={{
+                          y: -8,
+                          scale: 1.02,
+                        }}
+                        transition={{
+                          type: "spring",
+                          stiffness: 400,
+                        }}
+                        className="bg-[#0a1128] rounded p-3 min-w-[120px] text-center text-sm flex-shrink-0"
+                      >
+                        <div className="mb-2">
+                          <div className="font-bold text-xs mb-1">{match.minute}'</div>
+                          <div className="text-xs text-gray-400 mb-1">
+                            {match.homeTeam.slice(0, 3).toUpperCase()} {match.homeScore} - {match.awayScore}{' '}
+                            {match.awayTeam.slice(0, 3).toUpperCase()}
+                          </div>
+                        </div>
+                      </motion.div>
+                    ))}
+                  </motion.div>
+                ) : (
+                  <div className="p-4 text-center text-gray-400 text-sm">
+                    {error ? 'Error loading matches' : 'No live matches available'}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -269,20 +280,28 @@ export default function Index() {
               ease: "easeInOut",
             }}
           >
-            <LiveScoreCard
-              id="1"
-              homeTeam="Arsenal"
-              awayTeam="Chelsea"
-              homeLogo="🔴"
-              awayLogo="🔵"
-              homeScore={2}
-              awayScore={1}
-              minute={77}
-              possessionHome={55}
-              possessionAway={45}
-              shotsHome={8}
-              shotsAway={6}
-            />
+            {loading ? (
+              <MatchSkeleton />
+            ) : matches.length > 0 ? (
+              <LiveScoreCard
+                id={matches[0].id}
+                homeTeam={matches[0].homeTeam}
+                awayTeam={matches[0].awayTeam}
+                homeLogo="⚽"
+                awayLogo="⚽"
+                homeScore={matches[0].homeScore}
+                awayScore={matches[0].awayScore}
+                minute={matches[0].minute}
+                possessionHome={matches[0].possessionHome || 50}
+                possessionAway={matches[0].possessionAway || 50}
+                shotsHome={matches[0].shotsHome || 0}
+                shotsAway={matches[0].shotsAway || 0}
+              />
+            ) : (
+              <div className="bg-[#141d2f] rounded-xl p-6 border border-[#1e2940] text-center">
+                <p className="text-gray-400">{error ? 'Error loading match' : 'No live matches'}</p>
+              </div>
+            )}
           </motion.div>
         </div>
 
