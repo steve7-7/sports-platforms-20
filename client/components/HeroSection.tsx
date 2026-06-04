@@ -24,21 +24,6 @@ export default function HeroSection() {
       <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-[#020817]/70 to-[#020817]" />
 
       <div className="relative max-w-7xl mx-auto px-6 py-16">
-
-        {/* Sports Navigation */}
-        <div className="flex flex-wrap gap-6 mb-12 text-sm text-slate-300">
-          <button className="text-emerald-400 border-b-2 border-emerald-400 pb-2">
-            Football
-          </button>
-
-          <button>Basketball</button>
-          <button>Tennis</button>
-          <button>Baseball</button>
-          <button>Ice Hockey</button>
-          <button>Rugby</button>
-          <button>Esports</button>
-        </div>
-
         <div className="grid lg:grid-cols-2 gap-10 items-center">
 
           {/* LEFT SIDE */}
