@@ -8,6 +8,7 @@ import LeagueStandings from '@/components/LeagueStandings';
 import TopScorers from '@/components/TopScorers';
 import HeroSection from '@/components/HeroSection';
 import { useLiveMatches } from '@/hooks/useLiveMatches';
+import { useLeagues } from '@/hooks/useLeagues';
 import MatchSkeleton from '@/components/MatchSkeleton';
 
 const container = {
@@ -40,6 +41,7 @@ const stats = [
 export default function Index() {
   const [activeTab, setActiveTab] = useState('all');
   const { matches, loading, error } = useLiveMatches();
+  const { leagues, loading: leaguesLoading, error: leaguesError } = useLeagues();
 
   return (
     <div className="min-h-screen bg-[#0a1128] text-white">
@@ -148,38 +150,52 @@ export default function Index() {
               <button className="text-[#00ff88] text-sm hover:underline">View All</button>
             </div>
             <div className="space-y-2">
-              {[
-                { icon: '🔵', name: 'Premier League', count: '20 Teams' },
-                { icon: '⚪', name: 'UEFA Champions League', count: '32 Teams' },
-                { icon: '🟠', name: 'La Liga', count: '20 Teams' },
-                { icon: '🔵', name: 'Serie A', count: '20 Teams' },
-                { icon: '🔴', name: 'Bundesliga', count: '18 Teams' },
-                { icon: '⚪', name: 'Ligue 1', count: '18 Teams' },
-                { icon: '🔴', name: 'MLS', count: '28 Teams' },
-              ].map((league, i) => (
-                <motion.div
-                  key={i}
-                  initial={{ x: -100, opacity: 0 }}
-                  whileInView={{
-                    x: 0,
-                    opacity: 1,
-                  }}
-                  viewport={{ once: true }}
-                  transition={{
-                    duration: 0.6,
-                  }}
-                  className="bg-[#141d2f] rounded p-3 flex items-center justify-between hover:bg-[#1e2940] transition cursor-pointer"
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="text-2xl">{league.icon}</span>
-                    <div>
-                      <div className="font-bold text-sm">{league.name}</div>
-                      <div className="text-xs text-gray-400">{league.count}</div>
+              {leaguesLoading ? (
+                <div className="space-y-2">
+                  {[1, 2, 3, 4, 5].map((i) => (
+                    <div key={i} className="bg-[#141d2f] rounded p-3 h-12 animate-pulse" />
+                  ))}
+                </div>
+              ) : leagues.length > 0 ? (
+                leagues.slice(0, 7).map((league) => (
+                  <motion.div
+                    key={league.id}
+                    initial={{ x: -100, opacity: 0 }}
+                    whileInView={{
+                      x: 0,
+                      opacity: 1,
+                    }}
+                    viewport={{ once: true }}
+                    transition={{
+                      duration: 0.6,
+                    }}
+                    className="bg-[#141d2f] rounded p-3 flex items-center justify-between hover:bg-[#1e2940] transition cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      {league.logo ? (
+                        <img
+                          src={league.logo}
+                          alt={league.name}
+                          className="w-8 h-8 object-cover rounded"
+                        />
+                      ) : (
+                        <span className="text-2xl">⚽</span>
+                      )}
+                      <div>
+                        <div className="font-bold text-sm">{league.name}</div>
+                        <div className="text-xs text-gray-400">
+                          {league.teamsCount ? `${league.teamsCount} Teams` : league.country || 'Football'}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-gray-400" />
-                </motion.div>
-              ))}
+                    <ChevronRight className="w-4 h-4 text-gray-400" />
+                  </motion.div>
+                ))
+              ) : (
+                <div className="text-center py-8 text-gray-400">
+                  <p>{leaguesError ? 'Error loading leagues' : 'No leagues available'}</p>
+                </div>
+              )}
             </div>
           </div>
 
