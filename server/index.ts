@@ -4,6 +4,7 @@ import cors from "cors";
 import { handleDemo } from "./routes/demo";
 import { getMatchesHandler, getLiveMatchesHandler } from "./routes/matches";
 import { getCountriesHandler, getCountryLeaguesHandler } from "./routes/countries";
+import { getLeaguesHandler, getLeagueDetailHandler, getLeagueStandingsHandler, getLeagueTeamsHandler } from "./routes/leagues";
 
 export function createServer() {
   const app = express();
@@ -26,6 +27,10 @@ export function createServer() {
   app.get("/api/live-matches", getLiveMatchesHandler);
   app.get("/api/countries", getCountriesHandler);
   app.get("/api/countries/:countryCode", getCountryLeaguesHandler);
+  app.get("/api/leagues", getLeaguesHandler);
+  app.get("/api/leagues/:leagueId", getLeagueDetailHandler);
+  app.get("/api/leagues/:leagueId/standings", getLeagueStandingsHandler);
+  app.get("/api/leagues/:leagueId/teams", getLeagueTeamsHandler);
 
   return app;
 }
