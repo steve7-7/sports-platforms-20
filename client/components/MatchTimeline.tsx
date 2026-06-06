@@ -2,12 +2,25 @@ import TimelineEvent from "./TimelineEvent";
 
 interface TimelineEventData {
   minute: number;
-  type: "goal" | "yellow" | "red" | "substitution" | "var" | "penalty" | "ownGoal" | "missedPenalty";
+  type:
+    | "goal"
+    | "ownGoal"
+    | "penalty"
+    | "missedPenalty"
+    | "yellowCard"
+    | "redCard"
+    | "substitution"
+    | "varGoalConfirmed"
+    | "varGoalCancelled"
+    | "varPenalty"
+    | "varPenaltyCancelled"
+    | "varGoalCancelledOffside";
   team: string;
   player?: string;
   playerOut?: string;
   playerIn?: string;
   assist?: string;
+  reason?: string;
 }
 
 interface MatchTimelineProps {

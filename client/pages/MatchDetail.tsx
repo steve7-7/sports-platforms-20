@@ -25,12 +25,25 @@ interface Match {
   foulsAway: number;
   events: Array<{
     minute: number;
-    type: "goal" | "yellow" | "red" | "substitution" | "var" | "penalty" | "ownGoal" | "missedPenalty";
+    type:
+      | "goal"
+      | "ownGoal"
+      | "penalty"
+      | "missedPenalty"
+      | "yellowCard"
+      | "redCard"
+      | "substitution"
+      | "varGoalConfirmed"
+      | "varGoalCancelled"
+      | "varPenalty"
+      | "varPenaltyCancelled"
+      | "varGoalCancelledOffside";
     team: string;
     player?: string;
     playerOut?: string;
     playerIn?: string;
     assist?: string;
+    reason?: string;
   }>;
 }
 
@@ -65,7 +78,7 @@ const mockMatches: Record<string, Match> = {
       },
       {
         minute: 28,
-        type: "yellow",
+        type: "yellowCard",
         team: "Chelsea",
         player: "Enzo Fernandez",
       },
@@ -76,10 +89,15 @@ const mockMatches: Record<string, Match> = {
         player: "Sterling",
       },
       {
+        minute: 48,
+        type: "varGoalConfirmed",
+        team: "Chelsea",
+        player: "Sterling",
+      },
+      {
         minute: 60,
         type: "substitution",
         team: "Arsenal",
-        player: "Substitution",
         playerOut: "Martinelli",
         playerIn: "Trossard",
       },

@@ -42,7 +42,7 @@ export default function Dashboard() {
                   },
                   {
                     minute: 28,
-                    type: "yellow",
+                    type: "yellowCard",
                     team: "Chelsea",
                     player: "Enzo Fernandez",
                   },

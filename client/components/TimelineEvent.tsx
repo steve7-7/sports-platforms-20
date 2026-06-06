@@ -12,12 +12,25 @@ import {
 interface TimelineEventProps {
   event: {
     minute: number;
-    type: "goal" | "yellow" | "red" | "substitution" | "var" | "penalty" | "ownGoal" | "missedPenalty";
+    type:
+      | "goal"
+      | "ownGoal"
+      | "penalty"
+      | "missedPenalty"
+      | "yellowCard"
+      | "redCard"
+      | "substitution"
+      | "varGoalConfirmed"
+      | "varGoalCancelled"
+      | "varPenalty"
+      | "varPenaltyCancelled"
+      | "varGoalCancelledOffside";
     team: string;
     player?: string;
     playerOut?: string;
     playerIn?: string;
     assist?: string;
+    reason?: string;
   };
 }
 
@@ -33,14 +46,35 @@ export default function TimelineEvent({
             className="text-green-400"
           />
         );
-      case "yellow":
+      case "ownGoal":
+        return (
+          <Heart
+            size={18}
+            className="text-pink-400"
+          />
+        );
+      case "penalty":
+        return (
+          <Zap
+            size={18}
+            className="text-orange-400"
+          />
+        );
+      case "missedPenalty":
+        return (
+          <Minus
+            size={18}
+            className="text-gray-400"
+          />
+        );
+      case "yellowCard":
         return (
           <Square
             size={18}
             className="text-yellow-400"
           />
         );
-      case "red":
+      case "redCard":
         return (
           <Square
             size={18}
@@ -54,32 +88,15 @@ export default function TimelineEvent({
             className="text-cyan-400"
           />
         );
-      case "var":
+      case "varGoalConfirmed":
+      case "varGoalCancelled":
+      case "varGoalCancelledOffside":
+      case "varPenalty":
+      case "varPenaltyCancelled":
         return (
           <AlertCircle
             size={18}
             className="text-purple-400"
-          />
-        );
-      case "penalty":
-        return (
-          <Zap
-            size={18}
-            className="text-orange-400"
-          />
-        );
-      case "ownGoal":
-        return (
-          <Heart
-            size={18}
-            className="text-pink-400"
-          />
-        );
-      case "missedPenalty":
-        return (
-          <Minus
-            size={18}
-            className="text-gray-400"
           />
         );
       default:
@@ -91,20 +108,24 @@ export default function TimelineEvent({
     switch (event.type) {
       case "goal":
         return "bg-green-500/10";
-      case "yellow":
+      case "ownGoal":
+        return "bg-pink-500/10";
+      case "penalty":
+        return "bg-orange-500/10";
+      case "missedPenalty":
+        return "bg-gray-500/10";
+      case "yellowCard":
         return "bg-yellow-500/10";
-      case "red":
+      case "redCard":
         return "bg-red-500/10";
       case "substitution":
         return "bg-cyan-500/10";
-      case "var":
+      case "varGoalConfirmed":
+      case "varGoalCancelled":
+      case "varGoalCancelledOffside":
+      case "varPenalty":
+      case "varPenaltyCancelled":
         return "bg-purple-500/10";
-      case "penalty":
-        return "bg-orange-500/10";
-      case "ownGoal":
-        return "bg-pink-500/10";
-      case "missedPenalty":
-        return "bg-gray-500/10";
       default:
         return "bg-slate-500/10";
     }
@@ -165,7 +186,34 @@ export default function TimelineEvent({
           </p>
         )}
 
-        {event.type === "yellow" && (
+        {event.type === "ownGoal" && (
+          <p className="mt-2 text-sm">
+            🎯 Own Goal by{" "}
+            <span className="font-semibold text-pink-400">
+              {event.player}
+            </span>
+          </p>
+        )}
+
+        {event.type === "penalty" && (
+          <p className="mt-2 text-sm">
+            ⚡ Penalty awarded to{" "}
+            <span className="font-semibold text-orange-400">
+              {event.player}
+            </span>
+          </p>
+        )}
+
+        {event.type === "missedPenalty" && (
+          <p className="mt-2 text-sm">
+            ❌ Missed Penalty by{" "}
+            <span className="font-semibold text-gray-400">
+              {event.player}
+            </span>
+          </p>
+        )}
+
+        {event.type === "yellowCard" && (
           <p className="mt-2 text-sm">
             🟨 Yellow Card for{" "}
             <span className="font-semibold text-yellow-400">
@@ -174,7 +222,7 @@ export default function TimelineEvent({
           </p>
         )}
 
-        {event.type === "red" && (
+        {event.type === "redCard" && (
           <p className="mt-2 text-sm">
             🟥 Red Card for{" "}
             <span className="font-semibold text-red-400">
@@ -198,36 +246,64 @@ export default function TimelineEvent({
           </div>
         )}
 
-        {event.type === "var" && (
-          <p className="mt-2 text-sm text-purple-400">
-            📺 VAR Review
+        {event.type === "varGoalConfirmed" && (
+          <p className="mt-2 text-sm">
+            📺 VAR Goal Confirmed{" "}
+            {event.player && (
+              <>
+                by{" "}
+                <span className="font-semibold text-green-400">
+                  {event.player}
+                </span>
+              </>
+            )}
           </p>
         )}
 
-        {event.type === "penalty" && (
+        {event.type === "varGoalCancelled" && (
           <p className="mt-2 text-sm">
-            ⚡ Penalty awarded to{" "}
-            <span className="font-semibold text-orange-400">
-              {event.player}
-            </span>
+            📺 VAR Goal Cancelled{" "}
+            {event.reason && (
+              <>
+                <span className="text-purple-300">({event.reason})</span>
+              </>
+            )}
           </p>
         )}
 
-        {event.type === "ownGoal" && (
+        {event.type === "varGoalCancelledOffside" && (
           <p className="mt-2 text-sm">
-            🎯 Own Goal by{" "}
-            <span className="font-semibold text-pink-400">
-              {event.player}
-            </span>
+            📺 VAR Goal Cancelled - Offside{" "}
+            {event.player && (
+              <>
+                <span className="text-gray-300">({event.player})</span>
+              </>
+            )}
           </p>
         )}
 
-        {event.type === "missedPenalty" && (
+        {event.type === "varPenalty" && (
           <p className="mt-2 text-sm">
-            ❌ Missed Penalty by{" "}
-            <span className="font-semibold text-gray-400">
-              {event.player}
-            </span>
+            📺 VAR Penalty Awarded{" "}
+            {event.player && (
+              <>
+                to{" "}
+                <span className="font-semibold text-orange-400">
+                  {event.player}
+                </span>
+              </>
+            )}
+          </p>
+        )}
+
+        {event.type === "varPenaltyCancelled" && (
+          <p className="mt-2 text-sm">
+            📺 VAR Penalty Cancelled{" "}
+            {event.reason && (
+              <>
+                <span className="text-purple-300">({event.reason})</span>
+              </>
+            )}
           </p>
         )}
       </div>
