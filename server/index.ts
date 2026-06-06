@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 import { handleDemo } from "./routes/demo";
 import { getMatchesHandler, getLiveMatchesHandler } from "./routes/matches";
+import { getCountriesHandler, getCountryLeaguesHandler } from "./routes/countries";
 
 export function createServer() {
   const app = express();
@@ -23,6 +24,8 @@ export function createServer() {
   // Sports API routes
   app.get("/api/matches", getMatchesHandler);
   app.get("/api/live-matches", getLiveMatchesHandler);
+  app.get("/api/countries", getCountriesHandler);
+  app.get("/api/countries/:countryCode", getCountryLeaguesHandler);
 
   return app;
 }
