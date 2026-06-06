@@ -85,13 +85,13 @@ export default function Index() {
               </div>
             </div>
             <nav className="hidden md:flex items-center gap-6 text-sm">
-              <a href="#" className="hover:text-[#00ff88] transition">Home</a>
+              <a href="/" className="hover:text-[#00ff88] transition">Home</a>
               <a href="#" className="hover:text-[#00ff88] transition">Live Scores</a>
               <a href="#" className="hover:text-[#00ff88] transition">Fixtures</a>
               <a href="#" className="hover:text-[#00ff88] transition">Leagues</a>
               <a href="#" className="hover:text-[#00ff88] transition">News</a>
               <a href="#" className="hover:text-[#00ff88] transition">Teams</a>
-              <a href="#" className="hover:text-[#00ff88] transition">Stats</a>
+              <a href="/movies" className="hover:text-[#00ff88] transition">Movies</a>
             </nav>
             <div className="flex items-center gap-4">
               <div className="hidden md:flex items-center bg-[#141d2f] rounded-lg px-3 py-2 text-sm">
