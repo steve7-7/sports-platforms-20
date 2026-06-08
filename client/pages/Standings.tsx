@@ -22,7 +22,7 @@ interface StandingsRow {
 interface League {
   id: string;
   name: string;
-  country?: string;
+  country?: { code?: string; name?: string; logo?: string } | string;
   logo?: string;
 }
 
@@ -53,6 +53,9 @@ export default function Standings() {
   const standingsQuery = useQuery({
     queryKey: ['standings', leagueId],
     queryFn: async () => {
+      if (!leagueId) {
+        return [];
+      }
       const res = await fetch(`/api/leagues/${leagueId}/standings`);
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({ error: 'Unknown error' }));
@@ -60,8 +63,8 @@ export default function Standings() {
       }
       const data = await res.json();
       const standings = data.data?.[0]?.standings?.[0];
-      if (!standings || standings.length === 0) {
-        throw new Error('No standings data available for this league');
+      if (!standings || !Array.isArray(standings)) {
+        return [];
       }
       return standings;
     },
@@ -95,7 +98,7 @@ export default function Standings() {
           >
             {leaguesQuery.data?.leagues?.map((league: League) => (
               <option key={league.id} value={league.id}>
-                {league.name} {league.country ? `(${league.country})` : ''}
+                {league.name} {league.country ? `(${typeof league.country === 'string' ? league.country : league.country.name || league.country.code})` : ''}
               </option>
             ))}
           </select>
@@ -114,7 +117,11 @@ export default function Standings() {
             <div>
               <h2 className="text-2xl font-bold">{selectedLeague.name}</h2>
               {selectedLeague.country && (
-                <p className="text-gray-400">{selectedLeague.country}</p>
+                <p className="text-gray-400">
+                  {typeof selectedLeague.country === 'string'
+                    ? selectedLeague.country
+                    : selectedLeague.country.name || selectedLeague.country.code}
+                </p>
               )}
             </div>
           </div>
