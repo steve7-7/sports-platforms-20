@@ -26,6 +26,11 @@ interface League {
   logo?: string;
 }
 
+function getCountryName(country?: { code?: string; name?: string; logo?: string } | string): string {
+  if (!country) return '';
+  if (typeof country === 'string') return country;
+  return country.name || country.code || '';
+}
 
 export default function Standings() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -96,11 +101,14 @@ export default function Standings() {
             onChange={(e) => setSearchParams({ leagueId: e.target.value })}
             className="w-full md:w-96 px-4 py-2 rounded-lg bg-[#0f172e] border border-[#1e2940] text-white hover:border-[#2e3a50] focus:border-blue-500 focus:outline-none"
           >
-            {leaguesQuery.data?.leagues?.map((league: League) => (
-              <option key={league.id} value={league.id}>
-                {league.name} {league.country ? `(${typeof league.country === 'string' ? league.country : league.country.name || league.country.code})` : ''}
-              </option>
-            ))}
+            {leaguesQuery.data?.leagues?.map((league: League) => {
+              const countryName = getCountryName(league.country);
+              return (
+                <option key={league.id} value={league.id}>
+                  {league.name} {countryName ? `(${countryName})` : ''}
+                </option>
+              );
+            })}
           </select>
         </div>
 
@@ -117,11 +125,7 @@ export default function Standings() {
             <div>
               <h2 className="text-2xl font-bold">{selectedLeague.name}</h2>
               {selectedLeague.country && (
-                <p className="text-gray-400">
-                  {typeof selectedLeague.country === 'string'
-                    ? selectedLeague.country
-                    : selectedLeague.country.name || selectedLeague.country.code}
-                </p>
+                <p className="text-gray-400">{getCountryName(selectedLeague.country)}</p>
               )}
             </div>
           </div>
