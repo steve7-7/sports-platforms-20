@@ -1,6 +1,7 @@
 import LiveScoreCard from '@/components/LiveScoreCard';
 import MatchTimeline from '@/components/MatchTimeline';
 import TopScorersWidget from '@/components/TopScorersWidget';
+import { motion } from 'framer-motion';
 
 export default function Dashboard() {
   return (
@@ -15,6 +16,62 @@ export default function Dashboard() {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 py-12">
+        {/* Featured Match */}
+        <motion.div
+          animate={{
+            y: [0, -10, 0],
+          }}
+          transition={{
+            duration: 4,
+            repeat: Infinity,
+            ease: "easeInOut",
+          }}
+          className="rounded-3xl bg-slate-900 p-8 mb-12 border border-slate-800 shadow-2xl"
+        >
+          <div className="text-center mb-6">
+            <p className="text-slate-400 text-sm uppercase tracking-widest mb-2">Featured Match</p>
+            <h2 className="text-3xl font-black mb-4">Arsenal vs Chelsea</h2>
+            <div className="inline-block bg-red-500/10 border border-red-500/20 text-red-400 px-4 py-2 rounded-full text-sm font-semibold">
+              <span className="w-2 h-2 bg-red-500 rounded-full inline-block mr-2 animate-pulse" />
+              LIVE - 72'
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 items-center mb-8 gap-4">
+            <div className="text-center">
+              <p className="text-5xl mb-2">🔴</p>
+              <p className="font-bold">Arsenal</p>
+            </div>
+            <div className="text-center">
+              <p className="text-6xl font-black text-emerald-400">2 - 1</p>
+              <p className="text-slate-400 mt-2">HT 1-0</p>
+            </div>
+            <div className="text-center">
+              <p className="text-5xl mb-2">🔵</p>
+              <p className="font-bold">Chelsea</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4 mb-8">
+            <div className="bg-slate-800/50 rounded-lg p-4">
+              <p className="text-slate-400 text-xs uppercase mb-2">Possession</p>
+              <p className="text-2xl font-bold">58% - 42%</p>
+            </div>
+            <div className="bg-slate-800/50 rounded-lg p-4">
+              <p className="text-slate-400 text-xs uppercase mb-2">Shots</p>
+              <p className="text-2xl font-bold">15 - 8</p>
+            </div>
+          </div>
+
+          <div className="flex gap-4">
+            <button className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-black py-3 rounded-lg font-bold transition">
+              Match Center
+            </button>
+            <button className="flex-1 border border-slate-700 hover:border-slate-500 py-3 rounded-lg font-bold transition">
+              Show Stats
+            </button>
+          </div>
+        </motion.div>
         <div className="grid lg:grid-cols-3 gap-6 mb-12">
           <div className="lg:col-span-2">
             <div className="grid gap-6">
