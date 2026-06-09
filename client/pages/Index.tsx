@@ -184,7 +184,7 @@ export default function Index() {
                       <div>
                         <div className="font-bold text-sm">{league.name}</div>
                         <div className="text-xs text-gray-400">
-                          {league.teamsCount ? `${league.teamsCount} Teams` : league.country || 'Football'}
+                          {league.teamsCount ? `${league.teamsCount} Teams` : typeof league.country === 'string' ? league.country : league.country?.name || 'Football'}
                         </div>
                       </div>
                     </div>

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 export interface League {
   id: string;
   name: string;
-  country?: string;
+  country?: string | { code?: string; name?: string; logo?: string };
   countryCode?: string;
   logo?: string;
   type?: string;
