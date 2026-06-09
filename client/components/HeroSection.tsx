@@ -6,8 +6,12 @@ import {
   Zap,
   Play,
 } from "lucide-react";
+import { useLiveMatches } from "@/hooks/useLiveMatches";
 
 export default function HeroSection() {
+  const { matches, loading } = useLiveMatches();
+  const featuredMatch = matches[0];
+
   return (
     <section className="relative overflow-hidden bg-[#020817] text-white">
 
@@ -57,7 +61,7 @@ export default function HeroSection() {
             "
             >
               <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
-              54 Matches Live Now
+              {matches.length} Matches Live Now
             </div>
 
             {/* Heading */}
@@ -148,94 +152,115 @@ export default function HeroSection() {
               duration: 0.8,
             }}
           >
-            <div
-              className="
-              bg-slate-900/80
-              backdrop-blur-xl
-              border
-              border-slate-800
-              rounded-3xl
-              p-8
-              shadow-2xl
-            "
-            >
-              <div className="flex justify-between items-center mb-8">
-                <span className="text-slate-400">
-                  UEFA Champions League
-                </span>
-
-                <div className="flex items-center gap-2 text-red-400">
-                  <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
-                  LIVE
-                  <span className="text-emerald-400">
-                    72'
-                  </span>
-                </div>
+            {loading || !featuredMatch ? (
+              <div className="bg-slate-900/80 backdrop-blur-xl border border-slate-800 rounded-3xl p-8 shadow-2xl h-96 flex items-center justify-center">
+                <div className="text-slate-400">Loading match data...</div>
               </div>
-
-              <div className="grid grid-cols-3 items-center">
-
-                <div className="text-center">
-                  <img
-                    src="https://upload.wikimedia.org/wikipedia/en/5/53/Arsenal_FC.svg"
-                    alt=""
-                    className="w-20 h-20 mx-auto"
-                  />
-
-                  <h3 className="mt-4 font-bold">
-                    Arsenal
-                  </h3>
-                </div>
-
-                <div className="text-center">
-                  <div className="text-6xl font-black">
-                    2 - 1
-                  </div>
-
-                  <div className="text-slate-400 mt-2">
-                    HT 1-0
-                  </div>
-                </div>
-
-                <div className="text-center">
-                  <img
-                    src="https://upload.wikimedia.org/wikipedia/en/c/cc/Chelsea_FC.svg"
-                    alt=""
-                    className="w-20 h-20 mx-auto"
-                  />
-
-                  <h3 className="mt-4 font-bold">
-                    Chelsea
-                  </h3>
-                </div>
-              </div>
-
-              <div className="mt-8 space-y-2 text-sm text-slate-300">
-                <p>12' Martin Ødegaard</p>
-                <p>45+2' Bukayo Saka</p>
-                <p>45' Nicolas Jackson</p>
-              </div>
-
-              <button
+            ) : (
+              <div
                 className="
-                mt-8
-                w-full
-                bg-gradient-to-r
-                from-emerald-500
-                to-cyan-500
-                py-4
-                rounded-xl
-                font-bold
-                flex
-                justify-center
-                items-center
-                gap-3
+                bg-slate-900/80
+                backdrop-blur-xl
+                border
+                border-slate-800
+                rounded-3xl
+                p-8
+                shadow-2xl
               "
               >
-                <Play size={18} />
-                Watch Live
-              </button>
-            </div>
+                <div className="flex justify-between items-center mb-8">
+                  <span className="text-slate-400">
+                    {featuredMatch.league || 'Football'}
+                  </span>
+
+                  <div className="flex items-center gap-2 text-red-400">
+                    <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
+                    LIVE
+                    <span className="text-emerald-400">
+                      {featuredMatch.minute}'
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 items-center">
+
+                  <div className="text-center">
+                    {featuredMatch.homeTeamLogo ? (
+                      <img
+                        src={featuredMatch.homeTeamLogo}
+                        alt={featuredMatch.homeTeam}
+                        className="w-20 h-20 mx-auto object-contain"
+                      />
+                    ) : (
+                      <div className="text-5xl mb-2">⚽</div>
+                    )}
+
+                    <h3 className="mt-4 font-bold">
+                      {featuredMatch.homeTeam}
+                    </h3>
+                  </div>
+
+                  <div className="text-center">
+                    <div className="text-6xl font-black">
+                      {featuredMatch.homeScore} - {featuredMatch.awayScore}
+                    </div>
+
+                    <div className="text-slate-400 mt-2">
+                      {featuredMatch.status === 'live' ? 'LIVE' : 'FT'}
+                    </div>
+                  </div>
+
+                  <div className="text-center">
+                    {featuredMatch.awayTeamLogo ? (
+                      <img
+                        src={featuredMatch.awayTeamLogo}
+                        alt={featuredMatch.awayTeam}
+                        className="w-20 h-20 mx-auto object-contain"
+                      />
+                    ) : (
+                      <div className="text-5xl mb-2">⚽</div>
+                    )}
+
+                    <h3 className="mt-4 font-bold">
+                      {featuredMatch.awayTeam}
+                    </h3>
+                  </div>
+                </div>
+
+                <div className="mt-8 space-y-2 text-sm text-slate-300">
+                  <p>Match in progress</p>
+                  {featuredMatch.possessionHome !== undefined && (
+                    <p>Possession: {featuredMatch.possessionHome}% - {featuredMatch.possessionAway}%</p>
+                  )}
+                  {featuredMatch.shotsHome !== undefined && (
+                    <p>Shots: {featuredMatch.shotsHome} - {featuredMatch.shotsAway}</p>
+                  )}
+                </div>
+
+                <button
+                  className="
+                  mt-8
+                  w-full
+                  bg-gradient-to-r
+                  from-emerald-500
+                  to-cyan-500
+                  py-4
+                  rounded-xl
+                  font-bold
+                  flex
+                  justify-center
+                  items-center
+                  gap-3
+                  hover:from-emerald-400
+                  hover:to-cyan-400
+                  transition
+                "
+                >
+                  <Play size={18} />
+                  Watch Live
+                </button>
+              </div>
+            )}
           </motion.div>
 
         </div>
@@ -249,15 +274,9 @@ export default function HeroSection() {
           gap-4
         "
         >
-          {[
-            "ARS 2-1 CHE",
-            "MCI 1-0 NEW",
-            "BAR 0-0 RMA",
-            "MIL 1-1 INT",
-            "PSG 2-0 LIL",
-          ].map((match) => (
+          {matches.slice(0, 5).map((match) => (
             <div
-              key={match}
+              key={match.id}
               className="
               bg-slate-900
               border
@@ -266,9 +285,14 @@ export default function HeroSection() {
               p-4
               text-center
               font-semibold
+              hover:border-slate-700
+              transition
             "
             >
-              {match}
+              <div className="text-sm text-slate-300">
+                {match.homeTeam.substring(0, 3).toUpperCase()} {match.homeScore}-{match.awayScore} {match.awayTeam.substring(0, 3).toUpperCase()}
+              </div>
+              <div className="text-xs text-slate-400 mt-1">{match.minute}'</div>
             </div>
           ))}
         </div>
