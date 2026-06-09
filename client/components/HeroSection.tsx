@@ -7,6 +7,9 @@ import {
   Play,
 } from "lucide-react";
 import { useLiveMatches } from "@/hooks/useLiveMatches";
+import { Swiper, SwiperSlide } from "swiper/react";
+import { Autoplay } from "swiper/modules";
+import "swiper/css";
 
 export default function HeroSection() {
   const { matches, loading } = useLiveMatches();
@@ -266,35 +269,52 @@ export default function HeroSection() {
         </div>
 
         {/* Live Ticker */}
-        <div
-          className="
-          mt-12
-          grid
-          lg:grid-cols-5
-          gap-4
-        "
-        >
-          {matches.slice(0, 5).map((match) => (
-            <div
-              key={match.id}
-              className="
-              bg-slate-900
-              border
-              border-slate-800
-              rounded-xl
-              p-4
-              text-center
-              font-semibold
-              hover:border-slate-700
-              transition
-            "
-            >
-              <div className="text-sm text-slate-300">
-                {match.homeTeam.substring(0, 3).toUpperCase()} {match.homeScore}-{match.awayScore} {match.awayTeam.substring(0, 3).toUpperCase()}
-              </div>
-              <div className="text-xs text-slate-400 mt-1">{match.minute}'</div>
-            </div>
-          ))}
+        <div className="mt-12">
+          <Swiper
+            modules={[Autoplay]}
+            autoplay={{
+              delay: 3000,
+              disableOnInteraction: false,
+            }}
+            spaceBetween={16}
+            slidesPerView={1.2}
+            breakpoints={{
+              640: {
+                slidesPerView: 2,
+              },
+              1024: {
+                slidesPerView: 5,
+              },
+            }}
+            className="live-ticker-swiper"
+          >
+            {matches.map((match) => (
+              <SwiperSlide key={match.id}>
+                <div
+                  className="
+                  bg-slate-900
+                  border
+                  border-slate-800
+                  rounded-xl
+                  p-4
+                  text-center
+                  font-semibold
+                  hover:border-slate-700
+                  transition
+                  h-24
+                  flex
+                  flex-col
+                  justify-center
+                "
+                >
+                  <div className="text-sm text-slate-300">
+                    {match.homeTeam.substring(0, 3).toUpperCase()} {match.homeScore}-{match.awayScore} {match.awayTeam.substring(0, 3).toUpperCase()}
+                  </div>
+                  <div className="text-xs text-slate-400 mt-2">{match.minute}'</div>
+                </div>
+              </SwiperSlide>
+            ))}
+          </Swiper>
         </div>
 
       </div>
