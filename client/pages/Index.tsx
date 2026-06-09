@@ -231,7 +231,10 @@ export default function Index() {
                     animate={{ opacity: 1 }}
                     className="bg-[#141d2f] rounded p-3 border border-[#1e2940] hover:border-[#00ff88] transition"
                   >
-                    <div className="text-xs text-gray-400 mb-2 uppercase font-semibold">{match.league || 'Football'}</div>
+                    <div className="flex items-center justify-between mb-2">
+                      <div className="text-xs text-gray-400 uppercase font-semibold">{match.league || 'Football'}</div>
+                      {match.date && <div className="text-xs text-gray-400">{match.date}</div>}
+                    </div>
                     <div className="flex items-center justify-between mb-2 gap-2">
                       <div className="flex items-center flex-1 gap-1 min-w-0">
                         {match.homeTeamLogo ? (
@@ -253,13 +256,14 @@ export default function Index() {
                       <span>
                         {match.status === 'live' ? (
                           <span className="inline-flex items-center gap-1 text-red-400">
-                            <span className="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse" /> LIVE
+                            <span className="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse" /> LIVE {match.minute}'
                           </span>
+                        ) : match.status === 'upcoming' ? (
+                          <span className="text-blue-400">{match.time}</span>
                         ) : (
-                          <span>{match.minute}'</span>
+                          <span>FT</span>
                         )}
                       </span>
-                      <span>{match.status}</span>
                       {match.possessionHome !== undefined && (
                         <span>{match.possessionHome}% possession</span>
                       )}

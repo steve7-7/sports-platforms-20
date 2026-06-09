@@ -17,6 +17,8 @@ export interface Match {
   homeTeamFlag?: string;
   awayTeamFlag?: string;
   league?: string;
+  date?: string;
+  time?: string;
 }
 
 export function useLiveMatches(refreshInterval = 30000) {

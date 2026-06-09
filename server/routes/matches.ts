@@ -13,6 +13,8 @@ export interface Match {
   status: 'live' | 'finished' | 'upcoming';
   league?: string;
   timestamp?: string;
+  date?: string;
+  time?: string;
   possessionHome?: number;
   possessionAway?: number;
   shotsHome?: number;
@@ -141,25 +143,30 @@ export const getLiveMatchesHandler: RequestHandler = async (req, res) => {
                status === 'Second half' ||
                status === 'Not started';
       })
-      .map((match: any) => ({
-        id: match.id?.toString() || Math.random().toString(),
-        homeTeam: match.homeTeam?.name || 'Unknown',
-        awayTeam: match.awayTeam?.name || 'Unknown',
-        homeScore: match.state?.score?.current?.[0] || 0,
-        awayScore: match.state?.score?.current?.[1] || 0,
-        minute: parseMinute(match.state?.liveData?.minute),
-        status: 'live',
-        league: match.competitionName || 'Football',
-        timestamp: match.kickOff,
-        possessionHome: match.state?.liveData?.possession?.[0],
-        possessionAway: match.state?.liveData?.possession?.[1],
-        shotsHome: match.state?.liveData?.shots?.current?.[0],
-        shotsAway: match.state?.liveData?.shots?.current?.[1],
-        homeTeamLogo: match.homeTeam?.logo,
-        awayTeamLogo: match.awayTeam?.logo,
-        homeTeamFlag: match.homeTeam?.countryFlag,
-        awayTeamFlag: match.awayTeam?.countryFlag,
-      }));
+      .map((match: any) => {
+        const kickOffDate = match.kickOff ? new Date(match.kickOff) : null;
+        return {
+          id: match.id?.toString() || Math.random().toString(),
+          homeTeam: match.homeTeam?.name || 'Unknown',
+          awayTeam: match.awayTeam?.name || 'Unknown',
+          homeScore: match.state?.score?.current?.[0] || 0,
+          awayScore: match.state?.score?.current?.[1] || 0,
+          minute: parseMinute(match.state?.liveData?.minute),
+          status: 'live',
+          league: match.competitionName || 'Football',
+          timestamp: match.kickOff,
+          date: kickOffDate ? kickOffDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : undefined,
+          time: kickOffDate ? kickOffDate.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false }) : undefined,
+          possessionHome: match.state?.liveData?.possession?.[0],
+          possessionAway: match.state?.liveData?.possession?.[1],
+          shotsHome: match.state?.liveData?.shots?.current?.[0],
+          shotsAway: match.state?.liveData?.shots?.current?.[1],
+          homeTeamLogo: match.homeTeam?.logo,
+          awayTeamLogo: match.awayTeam?.logo,
+          homeTeamFlag: match.homeTeam?.countryFlag,
+          awayTeamFlag: match.awayTeam?.countryFlag,
+        };
+      });
 
     console.log(`[LIVE MATCHES] Returning ${liveMatches.length} matches`);
     res.json(liveMatches);
