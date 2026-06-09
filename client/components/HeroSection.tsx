@@ -307,10 +307,28 @@ export default function HeroSection() {
                   justify-center
                 "
                 >
-                  <div className="text-sm text-slate-300">
-                    {match.homeTeam.substring(0, 3).toUpperCase()} {match.homeScore}-{match.awayScore} {match.awayTeam.substring(0, 3).toUpperCase()}
+                  <div className="flex items-center justify-center gap-2 mb-2">
+                    {match.homeTeamLogo ? (
+                      <img
+                        src={match.homeTeamLogo}
+                        alt={match.homeTeam}
+                        className="w-6 h-6 object-contain"
+                      />
+                    ) : (
+                      <span className="text-lg">⚽</span>
+                    )}
+                    <span className="text-sm text-slate-300">{match.homeScore}-{match.awayScore}</span>
+                    {match.awayTeamLogo ? (
+                      <img
+                        src={match.awayTeamLogo}
+                        alt={match.awayTeam}
+                        className="w-6 h-6 object-contain"
+                      />
+                    ) : (
+                      <span className="text-lg">⚽</span>
+                    )}
                   </div>
-                  <div className="text-xs text-slate-400 mt-2">{match.minute}'</div>
+                  <div className="text-xs text-slate-400">{match.minute}'</div>
                 </div>
               </SwiperSlide>
             ))}
