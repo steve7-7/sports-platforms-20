@@ -24,9 +24,9 @@ export function useLiveMatches(refreshInterval = 30000) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchMatches = async () => {
+  const fetchMatches = async (isInitial = false) => {
     try {
-      setLoading(true);
+      if (isInitial) setLoading(true);
       const res = await fetch('/api/live-matches');
       if (!res.ok) throw new Error('Failed to fetch matches');
       const data = await res.json();
@@ -41,15 +41,15 @@ export function useLiveMatches(refreshInterval = 30000) {
       // Return empty array on error instead of keeping stale data
       setMatches([]);
     } finally {
-      setLoading(false);
+      if (isInitial) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchMatches();
+    fetchMatches(true);
 
     const interval = setInterval(() => {
-      fetchMatches();
+      fetchMatches(false);
     }, refreshInterval);
 
     return () => clearInterval(interval);

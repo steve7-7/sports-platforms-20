@@ -17,9 +17,9 @@ export function useLeagues(refreshInterval = 60000) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchLeagues = async () => {
+  const fetchLeagues = async (isInitial = false) => {
     try {
-      setLoading(true);
+      if (isInitial) setLoading(true);
       const res = await fetch('/api/leagues?limit=50');
       if (!res.ok) throw new Error('Failed to fetch leagues');
       const data = await res.json();
@@ -32,15 +32,15 @@ export function useLeagues(refreshInterval = 60000) {
       setError(err instanceof Error ? err.message : 'Unknown error');
       setLeagues([]);
     } finally {
-      setLoading(false);
+      if (isInitial) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchLeagues();
+    fetchLeagues(true);
 
     const interval = setInterval(() => {
-      fetchLeagues();
+      fetchLeagues(false);
     }, refreshInterval);
 
     return () => clearInterval(interval);
