@@ -81,7 +81,10 @@ function StatBar({
 }
 
 export default function MatchDetail() {
-  const { id } = useParams();
+  // The route declares this param as :matchId (see client/App.tsx). Reading a
+  // differently named key silently yields undefined and the page then renders
+  // its "Match not found" branch for every valid URL.
+  const { matchId: id } = useParams();
   const navigate = useNavigate();
 
   const {
