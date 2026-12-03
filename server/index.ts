@@ -2,7 +2,10 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import { handleDemo } from "./routes/demo";
-import { getMatchesHandler, getLiveMatchesHandler } from "./routes/matches";
+import { getLiveMatchesHandler, getLiveMatchesHealthHandler } from "./routes/matches";
+import { getMatchDetailHandler, getMatchEventsHandler } from "./routes/match-detail";
+import { getMatchLineupsHandler } from "./routes/lineups";
+import { getMatchBoxScoreHandler, getMatchStatisticsHandler } from "./routes/match-stats";
 import { getCountriesHandler, getCountryLeaguesHandler } from "./routes/countries";
 import { getLeaguesHandler, getLeagueDetailHandler, getLeagueStandingsHandler, getLeagueTeamsHandler } from "./routes/leagues";
 
@@ -23,8 +26,15 @@ export function createServer() {
   app.get("/api/demo", handleDemo);
 
   // Sports API routes
-  app.get("/api/matches", getMatchesHandler);
   app.get("/api/live-matches", getLiveMatchesHandler);
+  app.get("/api/matches/:matchId", getMatchDetailHandler);
+  app.get("/api/matches/:matchId/events", getMatchEventsHandler);
+  app.get("/api/matches/:matchId/lineups", getMatchLineupsHandler);
+  app.get("/api/matches/:matchId/statistics", getMatchStatisticsHandler);
+  app.get("/api/matches/:matchId/box-score", getMatchBoxScoreHandler);
+  app.get("/api/live-matches/health", getLiveMatchesHealthHandler);
+  // Backwards-compatible alias: same payload as /api/live-matches
+  app.get("/api/matches", getLiveMatchesHandler);
   app.get("/api/countries", getCountriesHandler);
   app.get("/api/countries/:countryCode", getCountryLeaguesHandler);
   app.get("/api/leagues", getLeaguesHandler);

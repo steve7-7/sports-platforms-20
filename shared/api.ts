@@ -10,3 +10,18 @@
 export interface DemoResponse {
   message: string;
 }
+
+// Domain types and pure helpers live in shared/sports-core.ts so the same code
+// runs on Node (Express), Vercel/Netlify functions and the Supabase relay.
+export type {
+  LiveMatch,
+  LiveMatchesResponse,
+  MatchStatus,
+  SportsApiError,
+  LeagueSummary,
+  LeaguesResponse,
+  StandingsRow,
+  StandingsGroup,
+  StandingsResponse,
+  SportsApiHealth,
+} from "./sports-core";

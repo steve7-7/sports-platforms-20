@@ -12,7 +12,9 @@ import { Autoplay } from "swiper/modules";
 import "swiper/css";
 
 export default function HeroSection() {
-  const { matches, loading } = useLiveMatches();
+  const { matches, loading, error, source } = useLiveMatches({
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
   const featuredMatch = matches[0];
 
   return (
@@ -155,9 +157,18 @@ export default function HeroSection() {
               duration: 0.8,
             }}
           >
-            {loading || !featuredMatch ? (
+            {loading ? (
               <div className="bg-slate-900/80 backdrop-blur-xl border border-slate-800 rounded-3xl p-8 shadow-2xl h-96 flex items-center justify-center">
                 <div className="text-slate-400">Loading match data...</div>
+              </div>
+            ) : !featuredMatch ? (
+              <div className="bg-slate-900/80 backdrop-blur-xl border border-slate-800 rounded-3xl p-8 shadow-2xl h-96 flex flex-col items-center justify-center text-center">
+                <div className="text-slate-300 font-semibold mb-2">
+                  {error ? 'Live scores are temporarily unavailable' : 'No live or upcoming matches today'}
+                </div>
+                <div className="text-slate-500 text-sm max-w-sm">
+                  {error || 'Check back when the next fixtures kick off.'}
+                </div>
               </div>
             ) : (
               <div
@@ -176,13 +187,21 @@ export default function HeroSection() {
                     {featuredMatch.league || 'Football'}
                   </span>
 
-                  <div className="flex items-center gap-2 text-red-400">
-                    <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
-                    LIVE
-                    <span className="text-emerald-400">
-                      {featuredMatch.minute}'
+                  {featuredMatch.status === 'live' || featuredMatch.status === 'halftime' ? (
+                    <div className="flex items-center gap-2 text-red-400">
+                      <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
+                      {featuredMatch.status === 'halftime' ? 'HALF TIME' : 'LIVE'}
+                      {featuredMatch.minute > 0 && (
+                        <span className="text-emerald-400">{featuredMatch.minute}'</span>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-slate-400 text-sm">
+                      {featuredMatch.status === 'upcoming'
+                        ? `Kick-off ${featuredMatch.time || featuredMatch.date || 'soon'}`
+                        : featuredMatch.state}
                     </span>
-                  </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-3 items-center">
@@ -231,12 +250,11 @@ export default function HeroSection() {
                 </div>
 
                 <div className="mt-8 space-y-2 text-sm text-slate-300">
-                  <p>Match in progress</p>
-                  {featuredMatch.possessionHome !== undefined && (
-                    <p>Possession: {featuredMatch.possessionHome}% - {featuredMatch.possessionAway}%</p>
-                  )}
-                  {featuredMatch.shotsHome !== undefined && (
-                    <p>Shots: {featuredMatch.shotsHome} - {featuredMatch.shotsAway}</p>
+                  <p>{featuredMatch.state || 'Match in progress'}</p>
+                  {featuredMatch.date && (
+                    <p>
+                      Kick-off {featuredMatch.date} {featuredMatch.time}
+                    </p>
                   )}
                 </div>
 
