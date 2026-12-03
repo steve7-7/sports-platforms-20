@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Star, Heart, BarChart3, Bell, Search, Menu, LogOut, Moon, Zap, TrendingUp, Eye } from 'lucide-react';
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import LiveScoreCard from '@/components/LiveScoreCard';
 import SportsNewsSection from '@/components/SportsNewsSection';
@@ -41,6 +42,7 @@ const stats = [
 
 export default function Index() {
   const [activeTab, setActiveTab] = useState('all');
+  const navigate = useNavigate();
   const { matches, loading, error, liveCount, source, updatedAt } = useLiveMatches({
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
@@ -256,7 +258,13 @@ export default function Index() {
                     key={match.id}
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
-                    className="bg-[#141d2f] rounded p-3 border border-[#1e2940] hover:border-[#00ff88] transition"
+                    role="link"
+                    tabIndex={0}
+                    onClick={() => navigate(`/match/${match.id}`)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') navigate(`/match/${match.id}`);
+                    }}
+                    className="bg-[#141d2f] rounded p-3 border border-[#1e2940] hover:border-[#00ff88] transition cursor-pointer"
                   >
                     <div className="flex items-center justify-between mb-2">
                       <div className="text-xs text-gray-400 uppercase font-semibold">{match.league || 'Football'}</div>

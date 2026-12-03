@@ -104,12 +104,21 @@ export async function fetchViaRelay<T>(
   { timeoutMs = 15_000 }: { timeoutMs?: number } = {},
 ): Promise<RelayResult<T>> {
   const base = (process.env.SUPABASE_RELAY_URL || process.env.VITE_SUPABASE_URL || "").replace(/\/+$/, "");
-  const fn = process.env.SUPABASE_RELAY_FUNCTION || process.env.VITE_SUPABASE_RELAY || "sports-relay";
+  // Match detail + event feeds live in their own function so the live-scores
+  // relay stays untouched; they are also the only legs that expose events.
+  const dedicated = route === "match" || route === "events";
+  const fn = dedicated
+    ? process.env.SUPABASE_MATCH_RELAY_FUNCTION || process.env.VITE_SUPABASE_MATCH_RELAY || "sports-match"
+    : process.env.SUPABASE_RELAY_FUNCTION || process.env.VITE_SUPABASE_RELAY || "sports-relay";
   if (!base) return null;
 
   const anon = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || "";
   const search = new URLSearchParams(params);
-  search.set("path", route.replace(/^\/+/, ""));
+  if (dedicated) {
+    if (route === "events") search.set("route", "events");
+  } else {
+    search.set("path", route.replace(/^\/+/, ""));
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

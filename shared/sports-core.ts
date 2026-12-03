@@ -317,3 +317,417 @@ export function buildLiveMatchesResponse(
     cached,
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* Match events (goals, assists, cards, subs, VAR, penalties)          */
+/* ------------------------------------------------------------------ */
+
+/** Normalised event type used by the timeline UI. */
+export type MatchEventType =
+  | "goal"
+  | "ownGoal"
+  | "penalty"
+  | "missedPenalty"
+  | "yellowCard"
+  | "redCard"
+  | "substitution"
+  | "varGoalConfirmed"
+  | "varGoalCancelled"
+  | "varGoalCancelledOffside"
+  | "varPenalty"
+  | "varPenaltyCancelled"
+  | "other";
+
+export type MatchEventSide = "home" | "away";
+
+export interface MatchEvent {
+  /** Stable id for React keys. */
+  id: string;
+  /** Raw provider label, e.g. "Goal", "VAR Goal Cancelled - Offside". */
+  rawType: string;
+  type: MatchEventType;
+  side: MatchEventSide;
+  teamName: string;
+  teamLogo?: string;
+  /** Base minute, e.g. 45 for "45+1". */
+  minute: number;
+  /** Added/injury time, e.g. 1 for "45+1" (0 when not present). */
+  addedTime: number;
+  /** Display minute, e.g. "45+1" or "90". */
+  clock: string;
+  /** True when the event happened in first-half stoppage time. */
+  firstHalf: boolean;
+  player?: string;
+  playerId?: number;
+  assist?: string;
+  assistId?: number;
+  /** Player taken off (substitutions only). */
+  playerOut?: string;
+  /** Player coming on (substitutions only). */
+  playerIn?: string;
+  /** Short human readable summary for compact feeds. */
+  description: string;
+}
+
+/** Raw event as returned by Highlightly `/football/events/{id}`. */
+export interface HighlightlyEvent {
+  team?: { id?: number; name?: string; logo?: string };
+  /** "45+1", "90+3", "17" … */
+  time?: string;
+  /** Goal | Own Goal | Penalty | Missed Penalty | Yellow Card | Red Card |
+   *  Substitution | VAR Goal Confirmed | VAR Goal Cancelled | VAR Penalty |
+   *  VAR Penalty Cancelled | VAR Goal Cancelled - Offside */
+  type?: string;
+  playerId?: number | null;
+  player?: string | null;
+  assistingPlayerId?: number | null;
+  assist?: string | null;
+  substituted?: string | null;
+}
+
+/** Parse "45+1" / "90+3" / "17" into base minute + added time. */
+export function parseEventClock(time?: string | number | null): {
+  minute: number;
+  addedTime: number;
+  clock: string;
+  firstHalf: boolean;
+} {
+  if (time == null || time === "") return { minute: 0, addedTime: 0, clock: "", firstHalf: false };
+  const match = String(time).match(/(\d+)(?:\s*\+\s*(\d+))?/);
+  if (!match) return { minute: 0, addedTime: 0, clock: String(time), firstHalf: false };
+  const minute = Number.parseInt(match[1], 10) || 0;
+  const addedTime = match[2] ? Number.parseInt(match[2], 10) || 0 : 0;
+  return {
+    minute,
+    addedTime,
+    clock: addedTime ? `${minute}+${addedTime}` : String(minute),
+    firstHalf: minute <= 45,
+  };
+}
+
+/** Map the provider's type label to our normalised event type. */
+export function mapEventType(raw?: string | null): MatchEventType {
+  switch ((raw || "").trim().toLowerCase()) {
+    case "goal":
+      return "goal";
+    case "own goal":
+      return "ownGoal";
+    case "penalty":
+      return "penalty";
+    case "missed penalty":
+      return "missedPenalty";
+    case "yellow card":
+      return "yellowCard";
+    case "red card":
+      return "redCard";
+    case "substitution":
+      return "substitution";
+    case "var goal confirmed":
+      return "varGoalConfirmed";
+    case "var goal cancelled":
+      return "varGoalCancelled";
+    case "var goal cancelled - offside":
+    case "var goal cancelled – offside":
+      return "varGoalCancelledOffside";
+    case "var penalty":
+      return "varPenalty";
+    case "var penalty cancelled":
+      return "varPenaltyCancelled";
+    default:
+      return "other";
+  }
+}
+
+/** Human readable summary, e.g. "Goal — M. Mamdouh (assist J. Johanson)". */
+export function describeEvent(event: MatchEvent): string {
+  const who = event.player ? ` — ${event.player}` : "";
+  switch (event.type) {
+    case "goal":
+      return `Goal${who}${event.assist ? ` (assist: ${event.assist})` : ""}`;
+    case "ownGoal":
+      return `Own goal${who}`;
+    case "penalty":
+      return `Penalty scored${who}`;
+    case "missedPenalty":
+      return `Penalty missed${who}`;
+    case "yellowCard":
+      return `Yellow card${who}`;
+    case "redCard":
+      return `Red card${who}`;
+    case "substitution":
+      if (event.playerIn && event.playerOut) return `Substitution: ${event.playerIn} on, ${event.playerOut} off`;
+      if (event.playerIn) return `Substitution: ${event.playerIn} on`;
+      if (event.playerOut) return `Substitution: ${event.playerOut} off`;
+      return `Substitution${who}`;
+    case "varGoalConfirmed":
+      return `VAR: goal confirmed${who}`;
+    case "varGoalCancelled":
+      return `VAR: goal cancelled${who}`;
+    case "varGoalCancelledOffside":
+      return `VAR: goal cancelled (offside)${who}`;
+    case "varPenalty":
+      return `VAR: penalty awarded${who}`;
+    case "varPenaltyCancelled":
+      return `VAR: penalty cancelled${who}`;
+    default:
+      return `${event.rawType || "Event"}${who}`;
+  }
+}
+
+/**
+ * Normalise provider events against the match's home/away teams.
+ *
+ * Substitutions are normalised so `playerIn` is always the player coming on and
+ * `playerOut` the one going off: the provider puts the substitute coming on in
+ * `player` and the player leaving in `substituted`.
+ */
+export function mapEvents(
+  rawEvents: HighlightlyEvent[] | undefined,
+  match: { homeTeam: string; awayTeam: string; homeTeamLogo?: string; awayTeamLogo?: string },
+): MatchEvent[] {
+  return (rawEvents || [])
+    .filter((e) => e && (e.type || e.player))
+    .map((e, index) => {
+      const clock = parseEventClock(e.time);
+      const teamName = e.team?.name || "";
+      const side: MatchEventSide = teamName && teamName === match.awayTeam ? "away" : "home";
+      const type = mapEventType(e.type);
+
+      const player = e.player || undefined;
+      const substituted = e.substituted || undefined;
+      const base = {
+        id: `${index}-${clock.clock}-${type}-${player || teamName}`,
+        rawType: e.type || "Event",
+        type,
+        side,
+        teamName: teamName || (side === "home" ? match.homeTeam : match.awayTeam),
+        teamLogo: e.team?.logo || (side === "home" ? match.homeTeamLogo : match.awayTeamLogo),
+        minute: clock.minute,
+        addedTime: clock.addedTime,
+        clock: clock.clock,
+        firstHalf: clock.firstHalf,
+        player,
+        playerId: e.playerId ?? undefined,
+        assist: e.assist || undefined,
+        assistId: e.assistingPlayerId ?? undefined,
+      };
+      const event: MatchEvent = {
+        ...base,
+        description: "",
+        ...(type === "substitution"
+          ? { playerIn: player, playerOut: substituted }
+          : substituted
+            ? { playerOut: substituted }
+            : {}),
+      };
+      event.description = describeEvent(event);
+      return event;
+    })
+    .sort((a, b) => a.minute - b.minute || a.addedTime - b.addedTime);
+}
+
+/** Count goals per side from a normalised event list (own goals count for the opposition). */
+export function goalsFromEvents(events: MatchEvent[]): { home: number; away: number } {
+  let home = 0;
+  let away = 0;
+  for (const e of events) {
+    if (e.type === "goal" || e.type === "penalty") {
+      if (e.side === "home") home += 1;
+      else away += 1;
+    } else if (e.type === "ownGoal") {
+      if (e.side === "home") away += 1;
+      else home += 1;
+    }
+  }
+  return { home, away };
+}
+
+/** Aggregate timeline metadata used by the UI badges. */
+export function summariseEvents(events: MatchEvent[]): {
+  total: number;
+  goals: number;
+  yellowCards: number;
+  redCards: number;
+  substitutions: number;
+  varDecisions: number;
+  penalties: number;
+  injuryTimeEvents: number;
+  latest?: MatchEvent;
+} {
+  let goals = 0, yellowCards = 0, redCards = 0, substitutions = 0, varDecisions = 0, penalties = 0, injuryTimeEvents = 0;
+  for (const e of events) {
+    switch (e.type) {
+      case "goal":
+      case "ownGoal":
+        goals += 1;
+        break;
+      case "penalty":
+      case "missedPenalty":
+        penalties += 1;
+        if (e.type === "penalty") goals += 1;
+        break;
+      case "yellowCard":
+        yellowCards += 1;
+        break;
+      case "redCard":
+        redCards += 1;
+        break;
+      case "substitution":
+        substitutions += 1;
+        break;
+      case "varGoalConfirmed":
+      case "varGoalCancelled":
+      case "varGoalCancelledOffside":
+      case "varPenalty":
+      case "varPenaltyCancelled":
+        varDecisions += 1;
+        break;
+      default:
+        break;
+    }
+    if (e.addedTime > 0) injuryTimeEvents += 1;
+  }
+  return {
+    total: events.length,
+    goals,
+    yellowCards,
+    redCards,
+    substitutions,
+    varDecisions,
+    penalties,
+    injuryTimeEvents,
+    latest: events.length ? events[events.length - 1] : undefined,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Match detail + events payload                                       */
+/* ------------------------------------------------------------------ */
+
+export interface MatchDetailResponse {
+  match: LiveMatch;
+  /** All events, oldest first. */
+  events: MatchEvent[];
+  summary: {
+    total: number;
+    goals: number;
+    yellowCards: number;
+    redCards: number;
+    substitutions: number;
+    varDecisions: number;
+    penalties: number;
+    injuryTimeEvents: number;
+  };
+  /** Score derived from the event feed (useful when state.score lags). */
+  scoreFromEvents: { home: number; away: number };
+  updatedAt: string;
+  /** Where the payload came from: direct provider, relay, or a snapshot. */
+  via: string;
+  live: boolean;
+}
+
+/** Provider match detail: `/football/matches/{id}` returns an array of one. */
+export interface HighlightlyMatchDetail extends HighlightlyMatch {
+  events?: HighlightlyEvent[];
+}
+
+/** Assemble the normalised detail payload from a provider match record. */
+export function buildMatchDetail(
+  raw: HighlightlyMatchDetail,
+  { timezone = "UTC", via = "server" }: { timezone?: string; via?: string } = {},
+): MatchDetailResponse {
+  const match = mapMatch(raw, timezone);
+  const events = mapEvents(raw.events, {
+    homeTeam: match.homeTeam,
+    awayTeam: match.awayTeam,
+    homeTeamLogo: match.homeTeamLogo,
+    awayTeamLogo: match.awayTeamLogo,
+  });
+  const { total, goals, yellowCards, redCards, substitutions, varDecisions, penalties, injuryTimeEvents } =
+    summariseEvents(events);
+  return {
+    match,
+    events,
+    summary: { total, goals, yellowCards, redCards, substitutions, varDecisions, penalties, injuryTimeEvents },
+    scoreFromEvents: goalsFromEvents(events),
+    updatedAt: new Date().toISOString(),
+    via,
+    live: match.status === "live" || match.status === "halftime",
+  };
+}
+
+/**
+ * Accept an already-normalised LiveMatch (e.g. from a snapshot mirror) and
+ * convert it back to the provider shape so the same mapper handles both.
+ */
+export function recordFromLiveMatch(match: LiveMatch): HighlightlyMatchDetail {
+  return {
+    id: Number.parseInt(match.id, 10) || match.id,
+    date: match.kickoff,
+    homeTeam: { name: match.homeTeam, logo: match.homeTeamLogo },
+    awayTeam: { name: match.awayTeam, logo: match.awayTeamLogo },
+    league: match.league
+      ? { id: Number.parseInt(match.leagueId || "", 10) || undefined, name: match.league }
+      : undefined,
+    state: {
+      description: match.state,
+      clock: match.minute,
+      score: { current: `${match.homeScore} - ${match.awayScore}` },
+    },
+  } as HighlightlyMatchDetail;
+}
+
+/**
+ * Build a detail payload from any match-shaped record: a raw provider match, a
+ * normalised LiveMatch from a snapshot, or a provider list entry.
+ */
+export function buildDetailFromRecord(
+  record: unknown,
+  { timezone = "UTC", via = "server" }: { timezone?: string; via?: string } = {},
+): MatchDetailResponse | null {
+  if (!record || typeof record !== "object") return null;
+  const candidate = record as HighlightlyMatchDetail & Partial<LiveMatch>;
+  // A normalised LiveMatch carries flat homeTeam/awayTeam strings.
+  if (typeof candidate.homeTeam === "string" && typeof candidate.awayTeam === "string") {
+    return buildMatchDetail(recordFromLiveMatch(candidate as LiveMatch), { timezone, via });
+  }
+  return buildMatchDetail(candidate, { timezone, via });
+}
+
+/** Pull the provider match record out of either `/matches/{id}` or `/events/{id}` shapes. */
+export function extractMatchRecord(payload: unknown): HighlightlyMatchDetail | null {
+  if (!payload) return null;
+  if (Array.isArray(payload)) {
+    const first = payload[0] as HighlightlyMatchDetail | { match?: HighlightlyMatchDetail } | undefined;
+    if (!first) return null;
+    if ((first as { match?: HighlightlyMatchDetail }).match) return (first as { match: HighlightlyMatchDetail }).match;
+    // A bare event list must not be mistaken for a match record.
+    const candidate = first as HighlightlyMatchDetail;
+    if (!candidate.homeTeam && !candidate.awayTeam && !candidate.state) return null;
+    return candidate;
+  }
+  const obj = payload as { data?: unknown; match?: HighlightlyMatchDetail; events?: unknown };
+  if (obj.match && typeof obj.match === "object") return obj.match;
+  if (Array.isArray(obj.data)) return extractMatchRecord(obj.data);
+  if (obj.data && typeof obj.data === "object") return extractMatchRecord(obj.data);
+  return null;
+}
+
+/** Pull the raw event list out of `/events/{id}` or a match record. */
+export function extractEvents(payload: unknown): HighlightlyEvent[] {
+  if (!payload) return [];
+  if (Array.isArray(payload)) {
+    const first = payload[0];
+    if (first && typeof first === "object" && Array.isArray((first as { events?: unknown }).events)) {
+      return (first as { events: HighlightlyEvent[] }).events;
+    }
+    if (first && typeof first === "object" && (first as HighlightlyEvent).type) {
+      return payload as HighlightlyEvent[];
+    }
+    return [];
+  }
+  const obj = payload as { data?: unknown; events?: unknown };
+  if (Array.isArray(obj.events)) return obj.events as HighlightlyEvent[];
+  if (obj.data) return extractEvents(obj.data);
+  return [];
+}

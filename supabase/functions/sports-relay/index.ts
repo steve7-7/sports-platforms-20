@@ -42,6 +42,18 @@ interface RawMatch {
   awayTeam?: { name?: string; logo?: string };
   league?: { id?: number; name?: string; logo?: string; season?: number };
   state?: { description?: string; clock?: number; score?: { current?: string } };
+  events?: RawEvent[];
+}
+
+interface RawEvent {
+  team?: { id?: number; name?: string; logo?: string };
+  time?: string;
+  type?: string;
+  playerId?: number | null;
+  player?: string | null;
+  assistingPlayerId?: number | null;
+  assist?: string | null;
+  substituted?: string | null;
 }
 
 function parseScore(score?: string): [number, number] {
@@ -140,6 +152,213 @@ function safeTimezone(tz: string | null): string {
   } catch {
     return "UTC";
   }
+}
+
+/* --------------------------- events --------------------------- */
+
+function parseEventClock(time?: string | number | null) {
+  if (time == null || time === "") return { minute: 0, addedTime: 0, clock: "", firstHalf: false };
+  const match = String(time).match(/(\d+)(?:\s*\+\s*(\d+))?/);
+  if (!match) return { minute: 0, addedTime: 0, clock: String(time), firstHalf: false };
+  const minute = Number.parseInt(match[1], 10) || 0;
+  const addedTime = match[2] ? Number.parseInt(match[2], 10) || 0 : 0;
+  return {
+    minute,
+    addedTime,
+    clock: addedTime ? `${minute}+${addedTime}` : String(minute),
+    firstHalf: minute <= 45,
+  };
+}
+
+function mapEventType(raw?: string | null): string {
+  switch ((raw || "").trim().toLowerCase()) {
+    case "goal":
+      return "goal";
+    case "own goal":
+      return "ownGoal";
+    case "penalty":
+      return "penalty";
+    case "missed penalty":
+      return "missedPenalty";
+    case "yellow card":
+      return "yellowCard";
+    case "red card":
+      return "redCard";
+    case "substitution":
+      return "substitution";
+    case "var goal confirmed":
+      return "varGoalConfirmed";
+    case "var goal cancelled":
+      return "varGoalCancelled";
+    case "var goal cancelled - offside":
+    case "var goal cancelled – offside":
+      return "varGoalCancelledOffside";
+    case "var penalty":
+      return "varPenalty";
+    case "var penalty cancelled":
+      return "varPenaltyCancelled";
+    default:
+      return "other";
+  }
+}
+
+function describeEvent(event: Record<string, any>): string {
+  const who = event.player ? ` — ${event.player}` : "";
+  switch (event.type) {
+    case "goal":
+      return `Goal${who}${event.assist ? ` (assist: ${event.assist})` : ""}`;
+    case "ownGoal":
+      return `Own goal${who}`;
+    case "penalty":
+      return `Penalty scored${who}`;
+    case "missedPenalty":
+      return `Penalty missed${who}`;
+    case "yellowCard":
+      return `Yellow card${who}`;
+    case "redCard":
+      return `Red card${who}`;
+    case "substitution":
+      if (event.playerIn && event.playerOut) return `Substitution: ${event.playerIn} on, ${event.playerOut} off`;
+      return `Substitution${who}`;
+    case "varGoalConfirmed":
+      return `VAR: goal confirmed${who}`;
+    case "varGoalCancelled":
+      return `VAR: goal cancelled${who}`;
+    case "varGoalCancelledOffside":
+      return `VAR: goal cancelled (offside)${who}`;
+    case "varPenalty":
+      return `VAR: penalty awarded${who}`;
+    case "varPenaltyCancelled":
+      return `VAR: penalty cancelled${who}`;
+    default:
+      return `${event.rawType || "Event"}${who}`;
+  }
+}
+
+function mapEvents(rawEvents: RawEvent[] | undefined, match: Record<string, any>) {
+  return (rawEvents || [])
+    .filter((e) => e && (e.type || e.player))
+    .map((e, index) => {
+      const clock = parseEventClock(e.time);
+      const teamName = e.team?.name || "";
+      const side = teamName && teamName === match.awayTeam ? "away" : "home";
+      const type = mapEventType(e.type);
+      const player = e.player || undefined;
+      const substituted = e.substituted || undefined;
+      const event: Record<string, any> = {
+        id: `${index}-${clock.clock}-${type}-${player || teamName}`,
+        rawType: e.type || "Event",
+        type,
+        side,
+        teamName: teamName || (side === "home" ? match.homeTeam : match.awayTeam),
+        teamLogo: e.team?.logo || (side === "home" ? match.homeTeamLogo : match.awayTeamLogo),
+        minute: clock.minute,
+        addedTime: clock.addedTime,
+        clock: clock.clock,
+        firstHalf: clock.firstHalf,
+        player,
+        playerId: e.playerId ?? undefined,
+        assist: e.assist || undefined,
+        assistId: e.assistingPlayerId ?? undefined,
+        ...(type === "substitution"
+          ? { playerIn: player, playerOut: substituted }
+          : substituted
+            ? { playerOut: substituted }
+            : {}),
+      };
+      event.description = describeEvent(event);
+      return event;
+    });
+}
+
+function summariseEvents(events: Record<string, any>[]) {
+  let goals = 0, yellowCards = 0, redCards = 0, substitutions = 0, varDecisions = 0, penalties = 0, injuryTimeEvents = 0;
+  for (const e of events) {
+    switch (e.type) {
+      case "goal":
+      case "ownGoal":
+        goals += 1;
+        break;
+      case "penalty":
+        penalties += 1;
+        goals += 1;
+        break;
+      case "missedPenalty":
+        penalties += 1;
+        break;
+      case "yellowCard":
+        yellowCards += 1;
+        break;
+      case "redCard":
+        redCards += 1;
+        break;
+      case "substitution":
+        substitutions += 1;
+        break;
+      case "varGoalConfirmed":
+      case "varGoalCancelled":
+      case "varGoalCancelledOffside":
+      case "varPenalty":
+      case "varPenaltyCancelled":
+        varDecisions += 1;
+        break;
+      default:
+        break;
+    }
+    if (e.addedTime > 0) injuryTimeEvents += 1;
+  }
+  return { total: events.length, goals, yellowCards, redCards, substitutions, varDecisions, penalties, injuryTimeEvents };
+}
+
+function scoreFromEvents(events: Record<string, any>[]) {
+  let home = 0, away = 0;
+  for (const e of events) {
+    if (e.type === "goal" || e.type === "penalty") e.side === "home" ? home++ : away++;
+    else if (e.type === "ownGoal") e.side === "home" ? away++ : home++;
+  }
+  return { home, away };
+}
+
+function buildDetail(raw: RawMatch, timezone: string, via: string) {
+  const match = mapMatch(raw, timezone);
+  const events = mapEvents(raw.events, match);
+  return {
+    match,
+    events,
+    summary: summariseEvents(events),
+    scoreFromEvents: scoreFromEvents(events),
+    updatedAt: new Date().toISOString(),
+    via,
+    live: match.status === "live" || match.status === "halftime",
+  };
+}
+
+function extractMatchRecord(payload: unknown): RawMatch | null {
+  if (!payload) return null;
+  if (Array.isArray(payload)) {
+    const first = payload[0] as any;
+    if (!first) return null;
+    if (first.match) return first.match as RawMatch;
+    return first as RawMatch;
+  }
+  const obj = payload as any;
+  if (obj.match && typeof obj.match === "object") return obj.match as RawMatch;
+  if (obj.data) return extractMatchRecord(obj.data);
+  return null;
+}
+
+function extractEvents(payload: unknown): RawEvent[] {
+  if (!payload) return [];
+  if (Array.isArray(payload)) {
+    const first = payload[0] as any;
+    if (first && Array.isArray(first.events)) return first.events as RawEvent[];
+    if (first && first.type) return payload as RawEvent[];
+    return [];
+  }
+  const obj = payload as any;
+  if (Array.isArray(obj.events)) return obj.events as RawEvent[];
+  if (obj.data) return extractEvents(obj.data);
+  return [];
 }
 
 /* ----------------------------- handler ----------------------------- */
@@ -250,6 +469,49 @@ async function serveRelay(req: Request): Promise<Response> {
         cached: false,
         via: "relay",
       });
+    }
+
+    if (route === "match" || route === "match-detail") {
+      const matchId = url.searchParams.get("matchId") || url.searchParams.get("id") || "";
+      if (!/^\d+$/.test(matchId)) return json({ error: "matchId must be numeric", code: "BAD_REQUEST" }, 400);
+
+      let record: RawMatch | null = null;
+      const detail = await callUpstream<unknown>(`/football/matches/${matchId}`);
+      if (detail.ok && detail.data) record = extractMatchRecord(detail.data);
+
+      if (!record) {
+        const listed = await callUpstream<{ data?: RawMatch[] }>(
+          `/football/matches?date=${encodeURIComponent(date)}&timezone=${encodeURIComponent(timezone)}&limit=100`,
+        );
+        record = (listed.data?.data || []).find((m) => String(m.id) === matchId) || null;
+      }
+      if (!record) return json({ error: `Match ${matchId} not found`, code: "NOT_FOUND" }, 404);
+      return json(buildDetail(record, timezone, "relay"));
+    }
+
+    if (route === "events") {
+      const matchId = url.searchParams.get("matchId") || url.searchParams.get("id") || "";
+      if (!/^\d+$/.test(matchId)) return json({ error: "matchId must be numeric", code: "BAD_REQUEST" }, 400);
+
+      const eventsRes = await callUpstream<unknown>(`/football/events/${matchId}`);
+      const feedEvents = eventsRes.ok && eventsRes.data ? extractEvents(eventsRes.data) : [];
+
+      // Resolve the match record too: it is what makes each event's home/away
+      // side unambiguous.
+      const detailRes = await callUpstream<unknown>(`/football/matches/${matchId}`);
+      let record = detailRes.ok ? extractMatchRecord(detailRes.data) : null;
+      if (record && feedEvents.length && !(record.events && record.events.length)) {
+        record = { ...record, events: feedEvents };
+      }
+      if (record) {
+        const detail = buildDetail(record, timezone, "relay");
+        return json({ matchId, events: detail.events, summary: detail.summary, updatedAt: detail.updatedAt, via: detail.via });
+      }
+      if (feedEvents.length) {
+        const orphan = buildDetail({ id: matchId, state: { description: "In progress" }, events: feedEvents } as RawMatch, timezone, "relay-events");
+        return json({ matchId, events: orphan.events, summary: orphan.summary, updatedAt: orphan.updatedAt, via: orphan.via });
+      }
+      return json({ error: `Event feed for match ${matchId} unavailable`, code: "EVENTS_UNAVAILABLE" }, 502);
     }
 
     if (route === "leagues") {
@@ -412,6 +674,16 @@ Deno.serve(async (req: Request) => {
           return json({ ...(snapshotData as object), cached: true, via: "relay-snapshot" });
         }
       }
+      if (route === "match" || route === "match-detail" || route === "events") {
+        const id = (url.searchParams.get("matchId") || url.searchParams.get("id") || "").replace(/[^0-9]/g, "");
+        if (id) {
+          const name = route === "events" ? `events-${id}` : `match-${id}`;
+          const snapshotData = await readSnapshot(name);
+          if (snapshotData) {
+            return json({ ...(snapshotData as object), cached: true, via: "relay-snapshot" });
+          }
+        }
+      }
     } catch {
       /* fall through to the original error response */
     }
@@ -431,6 +703,18 @@ Deno.serve(async (req: Request) => {
             mirrorSnapshot("live-matches", body, stamp),
             mirrorToGithub("live-matches", body),
           ]);
+        }
+      }
+      if ((route === "match" || route === "match-detail") && contentType.includes("json")) {
+        const body = await res.clone().json() as { match?: { id?: unknown }; events?: unknown[] };
+        const id = body?.match?.id != null ? String(body.match.id) : (url.searchParams.get("matchId") || url.searchParams.get("id") || "");
+        if (id) await Promise.allSettled([mirrorSnapshot(`match-${id}`, body), mirrorToGithub(`match-${id}`, body)]);
+      }
+      if (route === "events" && contentType.includes("json")) {
+        const id = url.searchParams.get("matchId") || url.searchParams.get("id") || "";
+        const body = await res.clone().json() as { events?: unknown[] };
+        if (id && Array.isArray(body?.events)) {
+          await Promise.allSettled([mirrorSnapshot(`events-${id}`, body), mirrorToGithub(`events-${id}`, body)]);
         }
       }
       if (route === "leagues" && contentType.includes("json")) {

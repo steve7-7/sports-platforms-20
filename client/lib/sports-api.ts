@@ -21,6 +21,7 @@ import {
   type LeagueSummary,
   type LeaguesResponse,
   type LiveMatchesResponse,
+  type MatchDetailResponse,
 } from '@shared/sports-core';
 
 const RELAY_TIMEOUT_MS = 15000;
@@ -348,4 +349,185 @@ export async function checkSportsHealth(timezone = 'UTC'): Promise<{
   }
 
   return health;
+}
+
+
+/**
+ * Dedicated match/events relay function (sports-match). Separate from
+ * sports-relay so event feeds keep working even where only this function is
+ * reachable, and so the live-scores relay stays untouched.
+ */
+function matchRelayUrl(matchId: string, route: 'match' | 'events', params: Record<string, string> = {}): string | null {
+  const base = env.VITE_SUPABASE_URL?.replace(/\/+$/, '');
+  if (!base) return null;
+  const search = new URLSearchParams({ matchId, ...params });
+  if (route === 'events') search.set('route', 'events');
+  return `${base}/functions/v1/${env.VITE_SUPABASE_MATCH_RELAY || 'sports-match'}?${search.toString()}`;
+}
+
+/**
+ * Match detail + live event feed (goals, assists, cards, substitutions, VAR,
+ * penalties, injury-time events). Tries the app API, then the match relay,
+ * then the general relay.
+ */
+/** Local summary so snapshot-only payloads still render the stat chips. */
+function summariseClientEvents(events: MatchDetailResponse['events']) {
+  let goals = 0, yellowCards = 0, redCards = 0, substitutions = 0, varDecisions = 0, penalties = 0, injuryTimeEvents = 0;
+  for (const e of events) {
+    switch (e.type) {
+      case 'goal':
+      case 'ownGoal':
+        goals += 1;
+        break;
+      case 'penalty':
+        goals += 1;
+        penalties += 1;
+        break;
+      case 'missedPenalty':
+        penalties += 1;
+        break;
+      case 'yellowCard':
+        yellowCards += 1;
+        break;
+      case 'redCard':
+        redCards += 1;
+        break;
+      case 'substitution':
+        substitutions += 1;
+        break;
+      default:
+        if (e.type.startsWith('var')) varDecisions += 1;
+    }
+    if (e.addedTime > 0) injuryTimeEvents += 1;
+  }
+  return { total: events.length, goals, yellowCards, redCards, substitutions, varDecisions, penalties, injuryTimeEvents };
+}
+
+export async function fetchMatchDetail(
+  matchId: string,
+  options: { timezone?: string; date?: string } = {},
+): Promise<MatchDetailResponse & { source_: DataSource }> {
+  const timezone = options.timezone || 'UTC';
+  const dateParam = options.date ? { date: options.date } : {};
+  const query = new URLSearchParams({ timezone, ...dateParam });
+
+  // Ask every server-side leg first. A snapshot-served match is only accepted
+  // as a last resort, because snapshots carry scores but not event feeds.
+  const server = await fetchJson(`/api/matches/${encodeURIComponent(matchId)}?${query}`, SERVER_TIMEOUT_MS);
+  const serverPayload =
+    server.ok && server.data?.match && Array.isArray(server.data.events)
+      ? (server.data as MatchDetailResponse & { source_?: string })
+      : null;
+  const serverError = server.data?.error || server.error || 'Server could not load this match';
+
+  const goodServerPayload = serverPayload && serverPayload.source_ !== 'snapshot' ? serverPayload : null;
+  if (goodServerPayload && goodServerPayload.events?.length) {
+    return { ...goodServerPayload, source_: 'server' };
+  }
+
+  // Match relay (live provider events, runs on Supabase's network).
+  const matchRelay = matchRelayUrl(matchId, 'match', { timezone, ...dateParam });
+  if (matchRelay) {
+    const res = await fetchJson(matchRelay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (res.ok && res.data?.match && Array.isArray(res.data.events)) {
+      return { ...(res.data as MatchDetailResponse), source_: 'relay' };
+    }
+  }
+
+  // General relay (kept for older deployments that only have sports-relay).
+  const relay = relayUrl('match', { matchId, timezone, ...dateParam });
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (res.ok && res.data?.match && Array.isArray(res.data.events) && res.data.events.length) {
+      return { ...(res.data as MatchDetailResponse), source_: 'relay' };
+    }
+  }
+
+  // Per-match snapshot (written by the server or the relay).
+  const matchSnapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `match-${matchId}`,
+  );
+  if (matchSnapshot?.match) {
+    return { ...(matchSnapshot as MatchDetailResponse), source_: 'snapshot' };
+  }
+
+  // Day snapshot: still knows the fixture. Pair it with a mirrored event feed.
+  const daySnapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    'live-matches',
+  );
+  const snapMatch = (daySnapshot?.matches || []).find((m: { id?: unknown }) => String(m.id) === String(matchId));
+  if (snapMatch) {
+    const eventsSnapshot = await readSnapshotFile(
+      env.VITE_SNAPSHOT_BASE,
+      env.VITE_SNAPSHOT_REPO,
+      env.VITE_SNAPSHOT_BRANCH,
+      `events-${matchId}`,
+    );
+    const events = Array.isArray(eventsSnapshot?.events) ? eventsSnapshot.events : [];
+    return {
+      match: snapMatch,
+      events,
+      summary:
+        eventsSnapshot?.summary ||
+        summariseClientEvents(events),
+      scoreFromEvents: { home: snapMatch.homeScore || 0, away: snapMatch.awayScore || 0 },
+      updatedAt: new Date().toISOString(),
+      via: 'snapshot',
+      live: snapMatch.status === 'live' || snapMatch.status === 'halftime',
+      source_: 'snapshot',
+    } as MatchDetailResponse & { source_: DataSource };
+  }
+
+  // The server answered, just without events: use it rather than failing.
+  if (serverPayload) return { ...serverPayload, source_: 'snapshot' };
+
+  throw new Error(serverError);
+}
+
+/** Event feed only — lighter payload for polling timelines. */
+export async function fetchMatchEvents(
+  matchId: string,
+  options: { timezone?: string } = {},
+): Promise<{ events: MatchDetailResponse['events']; summary: MatchDetailResponse['summary']; via: string }> {
+  const timezone = options.timezone || 'UTC';
+  const query = new URLSearchParams({ timezone });
+
+  const server = await fetchJson(`/api/matches/${encodeURIComponent(matchId)}/events?${query}`, SERVER_TIMEOUT_MS);
+  if (server.ok && Array.isArray(server.data?.events)) {
+    return server.data;
+  }
+
+  const matchRelay = matchRelayUrl(matchId, 'events', { timezone });
+  if (matchRelay) {
+    const matchRelayRes = await fetchJson(matchRelay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (matchRelayRes.ok && Array.isArray(matchRelayRes.data?.events)) {
+      return matchRelayRes.data;
+    }
+  }
+
+  const relay = relayUrl('events', { matchId, timezone });
+  if (relay) {
+    const relayRes = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (relayRes.ok && Array.isArray(relayRes.data?.events)) {
+      return relayRes.data;
+    }
+  }
+
+  const eventsSnapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `events-${matchId}`,
+  );
+  if (eventsSnapshot && Array.isArray(eventsSnapshot.events)) {
+    return eventsSnapshot;
+  }
+
+  throw new Error(server.data?.error || server.error || 'Event feed unavailable');
 }
