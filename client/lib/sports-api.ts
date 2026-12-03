@@ -27,6 +27,7 @@ import {
   type LineupsResponse,
   type MatchDetailResponse,
   type MatchStatisticsResponse,
+  type MomentumResponse,
 } from '@shared/sports-core';
 
 const RELAY_TIMEOUT_MS = 15000;
@@ -677,4 +678,32 @@ export async function fetchBoxScore(
   }
 
   throw new Error(server.data?.error || server.error || 'Player box score is not available yet');
+}
+
+/**
+ * Derived momentum for both teams.
+ *
+ * Highlightly has no momentum endpoint, so the server computes one from recent
+ * form, head-to-head and live match data. The relay leg for the raw inputs is
+ * handled server-side; from the browser this is a single request.
+ */
+export async function fetchMomentum(
+  matchId: string,
+): Promise<MomentumResponse & { source_: DataSource }> {
+  const server = await fetchJson(`/api/matches/${encodeURIComponent(matchId)}/momentum`, SERVER_TIMEOUT_MS);
+  if (server.ok && server.data && Array.isArray(server.data?.factors)) {
+    return { ...(server.data as MomentumResponse), source_: 'server' };
+  }
+
+  const snapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `momentum-${matchId}`,
+  );
+  if (snapshot && Array.isArray(snapshot.factors)) {
+    return { ...(snapshot as MomentumResponse), source_: 'snapshot' };
+  }
+
+  throw new Error(server.data?.error || server.error || 'Momentum is not available yet');
 }

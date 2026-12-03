@@ -1639,3 +1639,369 @@ export function extractBoxScoreTeams(payload: unknown): RawBoxScoreTeam[] {
   }
   return [];
 }
+
+/* ------------------------------------------------------------------ */
+/* Momentum Indicators                                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Highlightly advertises "momentum" but ships no momentum endpoint - the
+ * documented football routes are matches, statistics, events, lineups,
+ * standings, last-five-games and head-2-head. Momentum here is therefore
+ * DERIVED from four measurable inputs, each of which the API does provide:
+ *
+ *   1. recent form     - '/football/last-five-games' (per team)
+ *   2. head to head    - '/football/head-2-head' (shared record)
+ *   3. in-game stats   - '/football/statistics/{matchId}' (once live)
+ *   4. in-game events  - '/football/events/{matchId}' (cards, goals, swings)
+ *
+ * Every contribution is recorded in `factors` with the raw numbers that
+ * produced it, so the panel can show its working rather than presenting an
+ * unexplained score. Nothing is invented when a source is missing: the
+ * factor is simply omitted and the weights re-normalise.
+ */
+export type MomentumFactorKey = "form" | "venueForm" | "headToHead" | "inGame" | "discipline";
+
+export interface MomentumFactor {
+  key: MomentumFactorKey;
+  label: string;
+  /** Signed contribution: positive favours home, negative favours away. */
+  contribution: number;
+  /** Human-readable justification, e.g. "W W D W L". */
+  detail: string;
+}
+
+export interface MomentumSide {
+  /** 0-100, where 50 is dead level. The pair always sums to 100. */
+  score: number;
+  formPoints: number;
+  formString: string;
+  goalsFor: number;
+  goalsAgainst: number;
+  /** Lead (+/-) over the other side, in momentum points. */
+  edge: number;
+}
+
+export interface MomentumResponse {
+  matchId: string;
+  home: MomentumSide;
+  away: MomentumSide;
+  factors: MomentumFactor[];
+  /** Which inputs were available; drives the "sources" chips in the UI. */
+  sources: { form: boolean; headToHead: boolean; inGame: boolean };
+  /** 0-100 confidence in the reading, based on how much data fed it. */
+  confidence: number;
+  /** Short verdict, e.g. "Tottenham have the edge". */
+  verdict: string;
+  updatedAt: string;
+  via: string;
+}
+
+/** One finished fixture, normalised from either provider endpoint. */
+export interface RecentResult {
+  id?: string;
+  date?: string;
+  homeTeamId?: string;
+  awayTeamId?: string;
+  homeTeam: string;
+  awayTeam: string;
+  homeScore: number;
+  awayScore: number;
+  league?: string;
+}
+
+/** Weights are relative, not absolute: missing factors re-normalise. */
+const MOMENTUM_WEIGHTS: Record<MomentumFactorKey, number> = {
+  form: 30,
+  venueForm: 10,
+  headToHead: 15,
+  inGame: 35,
+  discipline: 10,
+};
+
+/**
+ * Pull finished fixtures out of the provider's array of match records. Both
+ * `last-five-games` and `head-2-head` use this shape.
+ */
+export function parseRecentResults(payload: unknown): RecentResult[] {
+  const rows = Array.isArray(payload)
+    ? payload
+    : Array.isArray((payload as { data?: unknown })?.data)
+      ? ((payload as { data: unknown[] }).data)
+      : [];
+  const out: RecentResult[] = [];
+  for (const raw of rows) {
+    const row = raw as Record<string, any>;
+    if (!row || typeof row !== "object") continue;
+    const home = row.homeTeam;
+    const away = row.awayTeam;
+    if (!home?.name && !away?.name) continue;
+    const score = row.state?.score?.current;
+    const [hs, as] = String(score ?? "")
+      .match(/\d+/g)
+      ?.map((n: string) => Number.parseInt(n, 10)) ?? [0, 0];
+    out.push({
+      id: row.id != null ? String(row.id) : undefined,
+      date: row.date,
+      homeTeamId: home?.id != null ? String(home.id) : undefined,
+      awayTeamId: away?.id != null ? String(away.id) : undefined,
+      homeTeam: home?.name || "Unknown",
+      awayTeam: away?.name || "Unknown",
+      homeScore: Number.isFinite(hs) ? hs : 0,
+      awayScore: Number.isFinite(as) ? as : 0,
+      league: row.league?.name,
+    });
+  }
+  return out;
+}
+
+/** Points (3/1/0) for one team in one fixture, from that team's perspective. */
+function pointsFor(result: RecentResult, teamId: string | undefined, teamName: string): 0 | 1 | 3 {
+  if (!result || typeof result !== "object") return 1;
+  const isHome = teamId ? result.homeTeamId === teamId : result.homeTeam === teamName;
+  const own = isHome ? result.homeScore : result.awayScore;
+  const other = isHome ? result.awayScore : result.homeScore;
+  if (own > other) return 3;
+  if (own < other) return 0;
+  return 1;
+}
+
+function goalsForAgainst(result: RecentResult, teamId: string | undefined, teamName: string) {
+  if (!result || typeof result !== "object") return { for: 0, against: 0 };
+  const isHome = teamId ? result.homeTeamId === teamId : result.homeTeam === teamName;
+  return isHome
+    ? { for: result.homeScore, against: result.awayScore }
+    : { for: result.awayScore, against: result.homeScore };
+}
+
+/**
+ * Form momentum: recent points-per-game mapped onto the factor's weight.
+ * A perfect 15/15 season start maxes the factor; 0 points floors it.
+ */
+function formMomentum(results: RecentResult[], teamId: string | undefined, teamName: string) {
+  const valid = (results ?? []).filter((r) => r && typeof r === "object");
+  if (!valid.length) return null;
+  const points = valid.map((r) => pointsFor(r, teamId, teamName));
+  const total = points.reduce<number>((sum, p) => sum + p, 0);
+  const max = valid.length * 3;
+  const ratio = max > 0 ? total / max : 0.5;
+  const goals = valid.reduce(
+    (acc, r) => {
+      const g = goalsForAgainst(r, teamId, teamName);
+      return { for: acc.for + g.for, against: acc.against + g.against };
+    },
+    { for: 0, against: 0 },
+  );
+  const string = points.map((p) => (p === 3 ? "W" : p === 1 ? "D" : "L")).join("");
+  return { ratio, points: total, string, goals, count: valid.length };
+}
+
+/**
+ * In-game momentum from match statistics. Uses the same normalised rows the
+ * statistics panel shows, weighted toward the measures that actually indicate
+ * pressure (shots, xG, corners, territory) rather than raw possession.
+ */
+function inGameMomentum(rows: MatchStatRow[] | undefined) {
+  if (!rows?.length) return null;
+  const pick = (key: string) => rows.find((r) => r.key === key);
+  const pair = (key: string, weight: number) => {
+    const row = pick(key);
+    if (!row) return null;
+    const total = row.home + row.away;
+    if (total <= 0) return null;
+    // -1 (away dominant) .. +1 (home dominant)
+    return { value: (row.home - row.away) / total, weight, label: row.label };
+  };
+
+  const parts = [
+    pair("expectedGoals", 3),
+    pair("shotsOnTarget", 3),
+    pair("shotsTotal", 2),
+    pair("corners", 1.5),
+    pair("possession", 1),
+    pair("bigChancesCreated", 2),
+  ].filter((p): p is { value: number; weight: number; label: string } => Boolean(p));
+
+  if (!parts.length) return null;
+  const weightSum = parts.reduce((sum, p) => sum + p.weight, 0);
+  const value = parts.reduce((sum, p) => sum + p.value * p.weight, 0) / weightSum;
+  return { value, drivers: parts.map((p) => p.label) };
+}
+
+/**
+ * Discipline: a red card swings momentum hard against the offending side.
+ * Returns -1 .. +1 where negative means the away team is the beneficiary.
+ */
+function disciplineMomentum(events: MatchEvent[] | undefined, homeTeam: string) {
+  if (!events?.length) return null;
+  let value = 0;
+  let reds = 0;
+  for (const e of events) {
+    if (e.type === "redCard") {
+      reds += 1;
+      value += e.side === "home" ? -0.5 : 0.5;
+    } else if (e.type === "goal" || e.type === "penalty") {
+      // A goal is the strongest single momentum event; own goals invert it.
+      value += e.side === "home" ? 0.35 : -0.35;
+    } else if (e.type === "ownGoal") {
+      value += e.side === "home" ? -0.35 : 0.35;
+    }
+  }
+  if (!reds && !value) return null;
+  return { value: Math.max(-1, Math.min(1, value)), reds };
+}
+
+export interface MomentumInputs {
+  matchId: string;
+  homeTeam: string;
+  awayTeam: string;
+  homeTeamId?: string;
+  awayTeamId?: string;
+  homeRecent?: RecentResult[];
+  awayRecent?: RecentResult[];
+  headToHead?: RecentResult[];
+  statistics?: MatchStatRow[];
+  events?: MatchEvent[];
+  via?: string;
+}
+
+/**
+ * Build the momentum reading. Factors that have no data are skipped and the
+ * remaining weights are rescaled, so a panel with only form data still
+ * produces a meaningful 50/50 split rather than a fake precision.
+ */
+export function buildMomentum(inputs: MomentumInputs): MomentumResponse {
+  const { matchId, homeTeam, awayTeam, homeTeamId, awayTeamId } = inputs;
+
+  const homeForm = formMomentum(inputs.homeRecent || [], homeTeamId, homeTeam);
+  const awayForm = formMomentum(inputs.awayRecent || [], awayTeamId, awayTeam);
+  const inGame = inGameMomentum(inputs.statistics);
+  const discipline = disciplineMomentum(inputs.events, homeTeam);
+
+  // Head to head, measured from the home team's perspective.
+  let h2h: { value: number; detail: string } | null = null;
+  if (inputs.headToHead?.length) {
+    let homeWins = 0;
+    let awayWins = 0;
+    let draws = 0;
+    for (const r of inputs.headToHead) {
+      if (!r || typeof r !== "object") continue;
+      const p = pointsFor(r, homeTeamId, homeTeam);
+      if (p === 3) homeWins += 1;
+      else if (p === 0) awayWins += 1;
+      else draws += 1;
+    }
+    const total = homeWins + awayWins + draws;
+    // Draws pull the reading toward level.
+    h2h = {
+      value: total > 0 ? (homeWins - awayWins) / total : 0,
+      detail: `${homeWins}W ${draws}D ${awayWins}L in ${total}`,
+    };
+  }
+
+  const factors: MomentumFactor[] = [];
+  const add = (key: MomentumFactorKey, label: string, signed: number, detail: string) => {
+    factors.push({ key, label, contribution: round1(signed * MOMENTUM_WEIGHTS[key]), detail });
+  };
+
+  // Form factor: compare the two form ratios directly.
+  if (homeForm && awayForm) {
+    const diff = homeForm.ratio - awayForm.ratio;
+    add(
+      "form",
+      "Recent form",
+      diff,
+      `${homeTeam} ${homeForm.string} · ${awayTeam} ${awayForm.string}`,
+    );
+  }
+
+  // Venue form: how the home side has done at home and the away side away.
+  const homeAtHome = (inputs.homeRecent || []).filter(
+    (r) => r && typeof r === "object" && (homeTeamId ? r.homeTeamId === homeTeamId : r.homeTeam === homeTeam),
+  );
+  const awayAway = (inputs.awayRecent || []).filter(
+    (r) => r && typeof r === "object" && (awayTeamId ? r.awayTeamId === awayTeamId : r.awayTeam === awayTeam),
+  );
+  const homeVenue = formMomentum(homeAtHome, homeTeamId, homeTeam);
+  const awayVenue = formMomentum(awayAway, awayTeamId, awayTeam);
+  if (homeVenue && awayVenue) {
+    add(
+      "venueForm",
+      "Venue form",
+      homeVenue.ratio - awayVenue.ratio,
+      `${homeTeam} at home ${homeVenue.string} · ${awayTeam} away ${awayVenue.string}`,
+    );
+  }
+
+  if (h2h) add("headToHead", "Head to head", h2h.value, h2h.detail);
+  if (inGame) {
+    const n = inGame.drivers.length;
+    add("inGame", "In-game pressure", inGame.value, `${n} live measures`);
+  }
+  if (discipline) {
+    add(
+      "discipline",
+      "Cards & goals",
+      discipline.value,
+      discipline.reds ? `${discipline.reds} red card${discipline.reds > 1 ? "s" : ""}` : "goal swing",
+    );
+  }
+
+  const net = factors.reduce((sum, f) => sum + f.contribution, 0);
+  // Squash with tanh so extreme inputs saturate toward -50/+50 instead of
+  // running away: a side can never claim literally 100% of momentum.
+  const homeScore = round1(50 + 50 * Math.tanh(net / 45));
+  const awayScore = round1(100 - homeScore);
+
+  const available = {
+    form: Boolean(homeForm && awayForm),
+    headToHead: Boolean(h2h),
+    inGame: Boolean(inGame),
+  };
+  // Confidence: how many of the three primary inputs fed the reading.
+  const confidence = Math.round(
+    ((Number(available.form) * 1 + Number(available.headToHead) * 1 + Number(available.inGame) * 1) / 3) * 100,
+  );
+
+  // The verdict threshold widens as confidence drops, so a thin lead built on
+  // one factor does not read as a firm call. At full confidence 4 points
+  // separates the sides; with nothing to go on it takes 10.
+  const lead = homeScore - 50;
+  const threshold = 4 + (1 - confidence / 100) * 6;
+  const verdict =
+    Math.abs(lead) < threshold
+      ? "Level pegging"
+      : lead > 0
+        ? `${homeTeam} have the edge`
+        : `${awayTeam} have the edge`;
+
+  return {
+    matchId,
+    home: {
+      score: homeScore,
+      formPoints: homeForm?.points ?? 0,
+      formString: homeForm?.string ?? "",
+      goalsFor: homeForm?.goals.for ?? 0,
+      goalsAgainst: homeForm?.goals.against ?? 0,
+      edge: round1(lead),
+    },
+    away: {
+      score: awayScore,
+      formPoints: awayForm?.points ?? 0,
+      formString: awayForm?.string ?? "",
+      goalsFor: awayForm?.goals.for ?? 0,
+      goalsAgainst: awayForm?.goals.against ?? 0,
+      edge: round1(-lead),
+    },
+    factors,
+    sources: available,
+    confidence,
+    verdict,
+    updatedAt: new Date().toISOString(),
+    via: inputs.via || "server",
+  };
+}
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
