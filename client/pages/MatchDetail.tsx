@@ -3,8 +3,11 @@ import { motion } from "framer-motion";
 import { ArrowLeft, Radio, WifiOff } from "lucide-react";
 import MatchTimeline from "@/components/MatchTimeline";
 import LineupsPanel from "@/components/LineupsPanel";
+import MatchStatsPanel from "@/components/MatchStatsPanel";
+import BoxScorePanel from "@/components/BoxScorePanel";
 import { useMatchEvents } from "@/hooks/useMatchEvents";
 import { useLineups } from "@/hooks/useLineups";
+import { useBoxScore, useMatchStatistics } from "@/hooks/useMatchStats";
 
 function TeamBadge({
   logo,
@@ -104,6 +107,22 @@ export default function MatchDetail() {
     source: lineupsSource,
     refetch: refetchLineups,
   } = useLineups(id);
+
+  const {
+    stats,
+    loading: statsLoading,
+    error: statsError,
+    source: statsSource,
+    refetch: refetchStats,
+  } = useMatchStatistics(id);
+
+  const {
+    boxScore,
+    loading: boxLoading,
+    error: boxError,
+    source: boxSource,
+    refetch: refetchBox,
+  } = useBoxScore(id);
 
   if (!id) {
     return (
@@ -219,40 +238,54 @@ export default function MatchDetail() {
               source={source}
               updatedAt={updatedAt}
             />
+
+            <BoxScorePanel
+              boxScore={boxScore}
+              loading={boxLoading}
+              error={boxError}
+              source={boxSource}
+              onRefresh={refetchBox}
+            />
           </div>
 
           <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="space-y-6">
-            {/* Event-derived stats */}
-            <div className="bg-slate-900/50 rounded-2xl p-6 border border-slate-800">
-              <h3 className="text-xl font-bold mb-6">Match Stats</h3>
-              {summary && summary.total > 0 ? (
-                <>
-                  <StatBar label="Goals" home={scoreFromEvents?.home ?? 0} away={scoreFromEvents?.away ?? 0} color="bg-green-500" />
-                  <StatBar
-                    label="Cards"
-                    home={events.filter((e) => e.side === "home" && (e.type === "yellowCard" || e.type === "redCard")).length}
-                    away={events.filter((e) => e.side === "away" && (e.type === "yellowCard" || e.type === "redCard")).length}
-                    color="bg-yellow-500"
-                  />
-                  <StatBar
-                    label="Substitutions"
-                    home={events.filter((e) => e.side === "home" && e.type === "substitution").length}
-                    away={events.filter((e) => e.side === "away" && e.type === "substitution").length}
-                    color="bg-cyan-500"
-                  />
-                  <StatBar
-                    label="VAR checks"
-                    home={events.filter((e) => e.side === "home" && e.type.startsWith("var")).length}
-                    away={events.filter((e) => e.side === "away" && e.type.startsWith("var")).length}
-                    color="bg-purple-500"
-                  />
-                </>
-              ) : (
-                <p className="text-sm text-gray-400">
-                  No events yet. Possession, shots and other live stats appear once the provider reports them.
-                </p>
-              )}
-            </div>
+            {/* Provider team statistics (possession, shots, passes, xG…) */}
+            <MatchStatsPanel
+              stats={stats}
+              loading={statsLoading}
+              error={statsError}
+              source={statsSource}
+              onRefresh={refetchStats}
+              homeName={match.homeTeam}
+              awayName={match.awayTeam}
+            />
+
+            {/* Event-derived summary, kept as a fallback when the provider
+                has no team statistics for this competition. */}
+            {!stats?.rows.length && summary && summary.total > 0 && (
+              <div className="bg-slate-900/50 rounded-2xl p-6 border border-slate-800">
+                <h3 className="text-lg font-bold mb-4">From the event feed</h3>
+                <StatBar label="Goals" home={scoreFromEvents?.home ?? 0} away={scoreFromEvents?.away ?? 0} color="bg-green-500" />
+                <StatBar
+                  label="Cards"
+                  home={events.filter((e) => e.side === "home" && (e.type === "yellowCard" || e.type === "redCard")).length}
+                  away={events.filter((e) => e.side === "away" && (e.type === "yellowCard" || e.type === "redCard")).length}
+                  color="bg-yellow-500"
+                />
+                <StatBar
+                  label="Substitutions"
+                  home={events.filter((e) => e.side === "home" && e.type === "substitution").length}
+                  away={events.filter((e) => e.side === "away" && e.type === "substitution").length}
+                  color="bg-cyan-500"
+                />
+                <StatBar
+                  label="VAR checks"
+                  home={events.filter((e) => e.side === "home" && e.type.startsWith("var")).length}
+                  away={events.filter((e) => e.side === "away" && e.type.startsWith("var")).length}
+                  color="bg-purple-500"
+                />
+              </div>
+            )}
 
             {/* Injury time panel */}
             <div className="bg-slate-900/50 rounded-2xl p-6 border border-slate-800">

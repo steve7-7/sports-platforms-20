@@ -1058,3 +1058,584 @@ export function zoneForRank(rank: number, totalRows: number): "champions" | "eur
   if (fromBottom <= 3) return "relegation";
   return null;
 }
+
+/* ------------------------------------------------------------------ */
+/* Match statistics                                                    */
+/* ------------------------------------------------------------------ */
+
+export type StatUnit = "percent" | "count" | "decimal";
+
+export interface MatchStatRow {
+  /** Canonical key, e.g. "possession" or "shotsTotal". */
+  key: string;
+  /** Provider label, e.g. "Shots on target". */
+  label: string;
+  home: number;
+  away: number;
+  unit: StatUnit;
+  /** True when the provider sent a 0-1 fraction that was scaled to a %. */
+  scaled?: boolean;
+  /** True when this row was computed rather than read directly. */
+  derived?: boolean;
+}
+
+export interface TeamStatsSide {
+  id?: string;
+  name: string;
+  logo?: string;
+}
+
+export interface HighlightlyStatItem {
+  value?: number | string | null;
+  displayName?: string;
+}
+
+export interface HighlightlyTeamStatistics {
+  team?: { id?: number | string; name?: string; logo?: string; type?: string };
+  statistics?: HighlightlyStatItem[];
+}
+
+/** Canonical keys, display order and the labels the provider uses for them. */
+const STAT_DEFS: Array<{ key: string; label: string; unit: StatUnit; aliases: string[] }> = [
+  { key: "possession", label: "Possession", unit: "percent", aliases: ["possession", "ball possession"] },
+  { key: "shotsOnTarget", label: "Shots on target", unit: "count", aliases: ["shots on target", "shots on goal"] },
+  { key: "shotsOffTarget", label: "Shots off target", unit: "count", aliases: ["shots off target"] },
+  { key: "blockedShots", label: "Blocked shots", unit: "count", aliases: ["blocked shots", "shots blocked"] },
+  { key: "shotsTotal", label: "Total shots", unit: "count", aliases: ["total shots", "shots", "shots total"] },
+  { key: "shotsAccuracy", label: "Shot accuracy", unit: "percent", aliases: ["shots accuracy", "shot accuracy"] },
+  { key: "bigChancesCreated", label: "Big chances created", unit: "count", aliases: ["big chances created", "big chances"] },
+  { key: "corners", label: "Corners", unit: "count", aliases: ["corners", "corner kicks"] },
+  { key: "offsides", label: "Offsides", unit: "count", aliases: ["offsides", "offside"] },
+  { key: "fouls", label: "Fouls", unit: "count", aliases: ["fouls", "fouls committed"] },
+  { key: "yellowCards", label: "Yellow cards", unit: "count", aliases: ["yellow cards", "yellow card"] },
+  { key: "redCards", label: "Red cards", unit: "count", aliases: ["red cards", "red card"] },
+  { key: "passesTotal", label: "Passes attempted", unit: "count", aliases: ["passes", "passes total", "total passes"] },
+  { key: "passesCompleted", label: "Passes completed", unit: "count", aliases: ["passes completed", "completed passes", "accurate passes", "successful passes", "passes successful", "pass completed"] },
+  { key: "passesAccuracy", label: "Pass accuracy", unit: "percent", aliases: ["passes accuracy", "pass accuracy", "passing accuracy", "passes percentage", "passes %"] },
+  { key: "keyPasses", label: "Key passes", unit: "count", aliases: ["key passes", "keypasses"] },
+  { key: "crosses", label: "Crosses", unit: "count", aliases: ["crosses", "cross"] },
+  { key: "expectedGoals", label: "Expected goals (xG)", unit: "decimal", aliases: ["expected goals", "xg"] },
+  { key: "expectedAssists", label: "Expected assists (xA)", unit: "decimal", aliases: ["expected assists", "xa"] },
+  { key: "tackles", label: "Tackles", unit: "count", aliases: ["tackles", "tackles total"] },
+  { key: "interceptions", label: "Interceptions", unit: "count", aliases: ["interceptions"] },
+  { key: "clearances", label: "Clearances", unit: "count", aliases: ["clearances"] },
+  { key: "aerialDuels", label: "Aerial duels won", unit: "count", aliases: ["aerial duels", "aerials won", "aerial duels won"] },
+  { key: "dribbles", label: "Successful dribbles", unit: "count", aliases: ["dribbles", "successful dribbles"] },
+  { key: "saves", label: "Goalkeeper saves", unit: "count", aliases: ["goalkeeper saves", "saves"] },
+  { key: "throwIns", label: "Throw-ins", unit: "count", aliases: ["throw-ins", "throw ins", "throwins"] },
+  { key: "freeKicks", label: "Free kicks", unit: "count", aliases: ["free kicks", "freekicks"] },
+  { key: "goalKicks", label: "Goal kicks", unit: "count", aliases: ["goal kicks", "goalkicks"] },
+];
+
+function statKeyFor(label: string): { key: string; unit: StatUnit } | null {
+  const norm = label.trim().toLowerCase().replace(/\s+/g, " ");
+  for (const def of STAT_DEFS) {
+    if (def.aliases.includes(norm)) return { key: def.key, unit: def.unit };
+  }
+  return null;
+}
+
+/** Provider percentages arrive either as 0.65 or 65; normalise to 0-100. */
+function toPercent(value: number): { value: number; scaled: boolean } {
+  // Possession arrives as a 0-1 fraction, but rates such as shot accuracy come
+  // already multiplied and may legitimately sit exactly at 1%. Only values that
+  // are unambiguously fractions are scaled.
+  if (Number.isFinite(value) && value > 0 && value < 1) {
+    return { value: Math.round(value * 1000) / 10, scaled: true };
+  }
+  return { value: Math.round(value * 10) / 10, scaled: false };
+}
+
+function readStat(items: HighlightlyStatItem[] | undefined, matcher: (label: string, key: string | null) => boolean): number | null {
+  for (const item of items || []) {
+    const label = String(item?.displayName ?? "");
+    if (!label) continue;
+    const numeric = typeof item.value === "number" ? item.value : Number.parseFloat(String(item.value ?? ""));
+    if (!Number.isFinite(numeric)) continue;
+    if (matcher(label, statKeyFor(label)?.key ?? null)) return numeric;
+  }
+  return null;
+}
+
+/**
+ * Normalise `/football/statistics/{matchId}` into display-ready rows.
+ *
+ * The provider sends one entry per team with `{ displayName, value }` items.
+ * Percentages can arrive as fractions (0.65 === 65%) and there is no total
+ * shots row, so that is derived from on target + off target + blocked.
+ */
+export function buildMatchStatistics(
+  matchId: string,
+  payload: unknown,
+  { via = "server", homeName, awayName }: { via?: string; homeName?: string; awayName?: string } = {},
+): MatchStatisticsResponse | null {
+  const sides = extractStatisticsSides(payload);
+  if (!sides.length) return null;
+
+  const homeSide = sides[0];
+  const awaySide = sides[1] || sides[0];
+  const homeItems = homeSide.statistics || [];
+  const awayItems = awaySide.statistics || [];
+
+  const rows: MatchStatRow[] = [];
+  const seen = new Set<string>();
+
+  for (const def of STAT_DEFS) {
+    const homeRaw = readStat(homeItems, (label) => statKeyFor(label)?.key === def.key);
+    const awayRaw = readStat(awayItems, (label) => statKeyFor(label)?.key === def.key);
+
+    // Total shots is usually absent; derive it below once the parts are known.
+    if (homeRaw == null && awayRaw == null) continue;
+    if (def.key === "shotsTotal" && (seen.has("shotsOnTarget") || seen.has("shotsOffTarget"))) continue;
+
+    let home = homeRaw ?? 0;
+    let away = awayRaw ?? 0;
+    let scaled = false;
+
+    if (def.unit === "percent") {
+      const h = toPercent(home);
+      const a = toPercent(away);
+      home = h.value;
+      away = a.value;
+      scaled = h.scaled || a.scaled;
+    }
+
+    rows.push({ key: def.key, label: def.label, home, away, unit: def.unit, ...(scaled ? { scaled } : {}) });
+    seen.add(def.key);
+  }
+
+  // Derive total shots and keep the row in its natural position.
+  if (!seen.has("shotsTotal")) {
+    const onTarget = rows.find((r) => r.key === "shotsOnTarget");
+    const offTarget = rows.find((r) => r.key === "shotsOffTarget");
+    const blocked = rows.find((r) => r.key === "blockedShots");
+    if (onTarget || offTarget || blocked) {
+      const total: MatchStatRow = {
+        key: "shotsTotal",
+        label: "Total shots",
+        home: (onTarget?.home ?? 0) + (offTarget?.home ?? 0) + (blocked?.home ?? 0),
+        away: (onTarget?.away ?? 0) + (offTarget?.away ?? 0) + (blocked?.away ?? 0),
+        unit: "count",
+        derived: true,
+      };
+      const insertAt = rows.findIndex((r) => r.key === "shotsOffTarget");
+      rows.splice(insertAt >= 0 ? insertAt + 1 : rows.length, 0, total);
+    }
+  }
+
+  // Shot accuracy is rarely sent either; derive it from shots on target.
+  if (!seen.has("shotsAccuracy")) {
+    const onTarget = rows.find((r) => r.key === "shotsOnTarget");
+    const total = rows.find((r) => r.key === "shotsTotal");
+    if (onTarget && total && (total.home > 0 || total.away > 0)) {
+      const accuracy = (on: number, all: number) => (all > 0 ? Math.round((on / all) * 1000) / 10 : 0);
+      rows.push({
+        key: "shotsAccuracy",
+        label: "Shot accuracy",
+        home: accuracy(onTarget.home, total.home),
+        away: accuracy(onTarget.away, total.away),
+        unit: "percent",
+        derived: true,
+      });
+    }
+  }
+
+  // Pass accuracy and passes completed are each derivable from the other pair,
+  // and the provider rarely sends both. Resolve them in dependency order:
+  // 1) accuracy from completed/attempts, 2) completed from accuracy/attempts,
+  // 3) accuracy again, which now chains off a completed count derived in (2).
+  const rowFor = (key: string) => rows.find((r) => r.key === key);
+
+  const deriveAccuracy = () => {
+    if (rowFor("passesAccuracy")) return;
+    const attempts = rowFor("passesTotal");
+    const completed = rowFor("passesCompleted");
+    if (!attempts || !completed) return;
+    if (attempts.home <= 0 && attempts.away <= 0) return;
+    const pct = (done: number, all: number) => (all > 0 ? Math.round((done / all) * 1000) / 10 : 0);
+    rows.push({
+      key: "passesAccuracy",
+      label: "Pass accuracy",
+      home: pct(completed.home, attempts.home),
+      away: pct(completed.away, attempts.away),
+      unit: "percent",
+      derived: true,
+    });
+  };
+
+  const deriveCompleted = () => {
+    if (rowFor("passesCompleted")) return;
+    const attempts = rowFor("passesTotal");
+    const accuracy = rowFor("passesAccuracy");
+    if (!attempts || !accuracy) return;
+    rows.push({
+      key: "passesCompleted",
+      label: "Passes completed",
+      home: Math.round((attempts.home * accuracy.home) / 100),
+      away: Math.round((attempts.away * accuracy.away) / 100),
+      unit: "count",
+      derived: true,
+    });
+  };
+
+  deriveAccuracy();
+  deriveCompleted();
+  deriveAccuracy();
+
+  const order = STAT_DEFS.map((d) => d.key);
+  rows.sort((a, b) => {
+    const ai = order.indexOf(a.key);
+    const bi = order.indexOf(b.key);
+    return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+  });
+
+  return {
+    matchId,
+    teams: {
+      home: {
+        id: homeSide.team?.id != null ? String(homeSide.team.id) : undefined,
+        name: homeSide.team?.name || homeName || "Home",
+        logo: homeSide.team?.logo,
+      },
+      away: {
+        id: awaySide.team?.id != null ? String(awaySide.team.id) : undefined,
+        name: awaySide.team?.name || awayName || "Away",
+        logo: awaySide.team?.logo,
+      },
+    },
+    rows,
+    updatedAt: new Date().toISOString(),
+    via,
+  };
+}
+
+export interface MatchStatisticsResponse {
+  matchId: string;
+  teams: { home: TeamStatsSide; away: TeamStatsSide };
+  /** Ordered, display-ready rows (total shots derived when absent). */
+  rows: MatchStatRow[];
+  updatedAt: string;
+  via: string;
+}
+
+/** Pull the per-team statistics array out of the usual provider envelopes. */
+export function extractStatisticsSides(payload: unknown): HighlightlyTeamStatistics[] {
+  if (!payload) return [];
+  if (Array.isArray(payload)) {
+    // An array of {team, statistics} entries is the documented shape.
+    if (payload.some((entry) => entry && typeof entry === "object" && "statistics" in (entry as object))) {
+      return payload as HighlightlyTeamStatistics[];
+    }
+    return [];
+  }
+  const obj = payload as { data?: unknown } & HighlightlyTeamStatistics;
+  if (obj.data) return extractStatisticsSides(obj.data);
+  if (Array.isArray(obj.statistics)) return [obj];
+  return [];
+}
+
+/* ------------------------------------------------------------------ */
+/* Player box score                                                    */
+/* ------------------------------------------------------------------ */
+
+export interface BoxScoreStat {
+  key: string;
+  label: string;
+  value: number;
+  /** True when the provider sent a percent string like "78.57 %". */
+  isRate?: boolean;
+  /** Raw provider string for rates, so the UI can show it verbatim. */
+  display?: string;
+}
+
+export interface BoxScorePlayer {
+  id?: number;
+  name: string;
+  fullName?: string;
+  logo?: string;
+  /** Provider rating string, e.g. "6.90". */
+  matchRating?: number;
+  shirtNumber?: number;
+  isCaptain: boolean;
+  position: string;
+  minutesPlayed: number;
+  isSubstitute: boolean;
+  offsides: number;
+  goals: number;
+  assists: number;
+  shotsOnTarget: number;
+  shotsTotal: number;
+  passesTotal: number;
+  passesCompleted: number;
+  passAccuracy?: number;
+  keyPasses: number;
+  tackles: number;
+  interceptions: number;
+  duelsWon: number;
+  duelsTotal: number;
+  dribblesSuccessful: number;
+  foulsCommitted: number;
+  foulsWon: number;
+  yellowCards: number;
+  redCards: number;
+  saves: number;
+  /** Expected goals/assists, when the provider models them. */
+  expectedGoals?: number;
+  expectedAssists?: number;
+  /** Everything else, in provider order, for the expanded view. */
+  extra: BoxScoreStat[];
+}
+
+export interface BoxScoreTeam {
+  id?: string;
+  name: string;
+  logo?: string;
+  players: BoxScorePlayer[];
+}
+
+export interface BoxScoreResponse {
+  matchId: string;
+  home: BoxScoreTeam | null;
+  away: BoxScoreTeam | null;
+  updatedAt: string;
+  via: string;
+}
+
+interface RawBoxScoreStats {
+  goalsScored?: number;
+  goalsSaved?: number;
+  goalsConceded?: number;
+  assists?: number;
+  dribblesTotal?: number;
+  dribblesSuccessful?: number;
+  dribblesFailed?: number;
+  dribbleSuccessRate?: string;
+  fouledByOthers?: number;
+  fouledOthers?: number;
+  tacklesTotal?: number;
+  interceptionsTotal?: number;
+  duelsTotal?: number;
+  duelsWon?: number;
+  duelsLost?: number;
+  duelSuccessRate?: string;
+  cardsRed?: number;
+  cardsYellow?: number;
+  cardsSecondYellow?: number;
+  passesAccuracy?: string;
+  passesSuccessful?: number;
+  passesFailed?: number;
+  passesTotal?: number;
+  passesKey?: number;
+  penaltiesScored?: number;
+  penaltiesMissed?: number;
+  penaltiesTotal?: number;
+  penaltiesAccuracy?: string;
+  shotsOnTarget?: number;
+  shotsOffTarget?: number;
+  shotsTotal?: number;
+  shotsAccuracy?: string;
+  expectedGoals?: number;
+  expectedAssists?: number;
+  expectedGoalsOnTarget?: number;
+  expectedGoalsOnTargetConceded?: number;
+  expectedGoalsPrevented?: number;
+}
+
+interface RawBoxScorePlayer {
+  id?: number;
+  name?: string;
+  fullName?: string;
+  logo?: string;
+  matchRating?: string | number;
+  shirtNumber?: number;
+  isCaptain?: boolean;
+  position?: string;
+  minutesPlayed?: number;
+  isSubstitute?: boolean;
+  offsides?: number;
+  statistics?: RawBoxScoreStats;
+}
+
+interface RawBoxScoreTeam {
+  id?: number | string;
+  name?: string;
+  logo?: string;
+  players?: RawBoxScorePlayer[];
+}
+
+/** "78.57 %" -> 78.57; ignores junk. */
+export function parseRate(value?: string | number | null): number | undefined {
+  if (value == null) return undefined;
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  const numeric = Number.parseFloat(String(value).replace("%", "").trim());
+  return Number.isFinite(numeric) ? numeric : undefined;
+}
+
+const BOX_SCORE_LABELS: Record<keyof RawBoxScoreStats, string> = {
+  goalsScored: "Goals",
+  goalsSaved: "Saves",
+  goalsConceded: "Goals conceded",
+  assists: "Assists",
+  dribblesTotal: "Dribbles attempted",
+  dribblesSuccessful: "Dribbles completed",
+  dribblesFailed: "Dribbles failed",
+  dribbleSuccessRate: "Dribble success",
+  fouledByOthers: "Fouled",
+  fouledOthers: "Fouls committed",
+  tacklesTotal: "Tackles",
+  interceptionsTotal: "Interceptions",
+  duelsTotal: "Duels",
+  duelsWon: "Duels won",
+  duelsLost: "Duels lost",
+  duelSuccessRate: "Duel success",
+  cardsRed: "Red cards",
+  cardsYellow: "Yellow cards",
+  cardsSecondYellow: "Second yellow",
+  passesAccuracy: "Pass accuracy",
+  passesSuccessful: "Passes completed",
+  passesFailed: "Passes failed",
+  passesTotal: "Passes attempted",
+  passesKey: "Key passes",
+  penaltiesScored: "Penalties scored",
+  penaltiesMissed: "Penalties missed",
+  penaltiesTotal: "Penalties taken",
+  penaltiesAccuracy: "Penalty accuracy",
+  shotsOnTarget: "Shots on target",
+  shotsOffTarget: "Shots off target",
+  shotsTotal: "Shots",
+  shotsAccuracy: "Shot accuracy",
+  expectedGoals: "Expected goals",
+  expectedAssists: "Expected assists",
+  expectedGoalsOnTarget: "xG on target",
+  expectedGoalsOnTargetConceded: "xGOT conceded",
+  expectedGoalsPrevented: "Goals prevented",
+};
+
+/** The headline fields promoted onto the player object. */
+const PROMOTED: Array<keyof RawBoxScoreStats> = [
+  "goalsScored", "assists", "shotsOnTarget", "shotsTotal", "passesTotal",
+  "passesSuccessful", "passesKey", "tacklesTotal", "interceptionsTotal",
+  "duelsWon", "duelsTotal", "dribblesSuccessful", "fouledOthers", "fouledByOthers",
+  "cardsYellow", "cardsRed", "goalsSaved",
+];
+
+export function mapBoxScorePlayer(raw: RawBoxScorePlayer): BoxScorePlayer {
+  const stats: RawBoxScoreStats = raw.statistics || {};
+  const extra: BoxScoreStat[] = [];
+
+  for (const [key, label] of Object.entries(BOX_SCORE_LABELS) as Array<[keyof RawBoxScoreStats, string]>) {
+    if (PROMOTED.includes(key)) continue;
+    if (key === "cardsSecondYellow" || key === "goalsConceded") {
+      /* kept in extra, nothing to promote */
+    }
+    const value = stats[key];
+    if (value == null) continue;
+    const isRate = typeof value === "string";
+    const numeric = isRate ? parseRate(value as string) : (value as number);
+    if (numeric == null || (isRate && numeric === 0 && !String(value).includes("%"))) continue;
+    extra.push({
+      key,
+      label,
+      value: numeric,
+      ...(isRate ? { isRate: true, display: String(value) } : {}),
+    });
+  }
+
+  return {
+    id: raw.id,
+    name: raw.name || "Unknown",
+    fullName: raw.fullName,
+    logo: raw.logo,
+    matchRating: parseRate(raw.matchRating),
+    shirtNumber: raw.shirtNumber,
+    isCaptain: Boolean(raw.isCaptain),
+    position: raw.position || "Unknown",
+    minutesPlayed: raw.minutesPlayed ?? 0,
+    isSubstitute: Boolean(raw.isSubstitute),
+    offsides: raw.offsides ?? 0,
+    goals: stats.goalsScored ?? 0,
+    assists: stats.assists ?? 0,
+    shotsOnTarget: stats.shotsOnTarget ?? 0,
+    shotsTotal: stats.shotsTotal ?? 0,
+    passesTotal: stats.passesTotal ?? 0,
+    passesCompleted: stats.passesSuccessful ?? 0,
+    passAccuracy: parseRate(stats.passesAccuracy),
+    keyPasses: stats.passesKey ?? 0,
+    tackles: stats.tacklesTotal ?? 0,
+    interceptions: stats.interceptionsTotal ?? 0,
+    duelsWon: stats.duelsWon ?? 0,
+    duelsTotal: stats.duelsTotal ?? 0,
+    dribblesSuccessful: stats.dribblesSuccessful ?? 0,
+    foulsCommitted: stats.fouledOthers ?? 0,
+    foulsWon: stats.fouledByOthers ?? 0,
+    yellowCards: stats.cardsYellow ?? 0,
+    // A second yellow is a sending off, so it counts as a red for display,
+    // without double-counting a player who already has a direct red.
+    redCards: Math.max(stats.cardsRed ?? 0, (stats.cardsSecondYellow ?? 0) > 0 ? 1 : 0),
+    saves: stats.goalsSaved ?? 0,
+    ...(typeof stats.expectedGoals === "number" ? { expectedGoals: stats.expectedGoals } : {}),
+    ...(typeof stats.expectedAssists === "number" ? { expectedAssists: stats.expectedAssists } : {}),
+    extra,
+  };
+}
+
+function mapBoxScoreTeam(raw?: RawBoxScoreTeam | null, fallbackName?: string): BoxScoreTeam | null {
+  // The provider identifies box-score teams by id and players only - no name -
+  // so a team with players is valid even when `name` is absent.
+  if (!raw || (!raw.name && !raw.players?.length)) return null;
+  const players = (raw.players || [])
+    .filter((p) => p && (p.name || p.id != null))
+    .map(mapBoxScorePlayer)
+    // Starters first, then by minutes played, then shirt number.
+    .sort((a, b) => {
+      if (a.isSubstitute !== b.isSubstitute) return a.isSubstitute ? 1 : -1;
+      if (b.minutesPlayed !== a.minutesPlayed) return b.minutesPlayed - a.minutesPlayed;
+      return (a.shirtNumber ?? 99) - (b.shirtNumber ?? 99);
+    });
+  return {
+    id: raw.id != null ? String(raw.id) : undefined,
+    name: raw.name || fallbackName || "Unknown",
+    logo: raw.logo,
+    players,
+  };
+}
+
+/**
+ * Normalise `/football/box-score/{matchId}`. The documented shape is an array
+ * with the home team first and the away team second; objects with home/away
+ * keys are accepted too.
+ */
+export function buildBoxScore(
+  matchId: string,
+  payload: unknown,
+  { via = "server", homeName, awayName }: { via?: string; homeName?: string; awayName?: string } = {},
+): BoxScoreResponse | null {
+  const teams = extractBoxScoreTeams(payload);
+  if (!teams.length) return null;
+  const home = mapBoxScoreTeam(teams[0], homeName);
+  const away = mapBoxScoreTeam(teams[1], awayName);
+  if (!home && !away) return null;
+  // A box score with no players at all is not worth rendering, and treating it
+  // as data would hide a snapshot that does have players.
+  if (!(home?.players.length || away?.players.length)) return null;
+  return {
+    matchId,
+    home,
+    away,
+    updatedAt: new Date().toISOString(),
+    via,
+  };
+}
+
+export function extractBoxScoreTeams(payload: unknown): RawBoxScoreTeam[] {
+  if (!payload) return [];
+  if (Array.isArray(payload)) {
+    return payload.filter((t) => t && typeof t === "object") as RawBoxScoreTeam[];
+  }
+  const obj = payload as { data?: unknown; home?: RawBoxScoreTeam; away?: RawBoxScoreTeam };
+  if (obj.data) return extractBoxScoreTeams(obj.data);
+  if (obj.home || obj.away) {
+    return [obj.home, obj.away].filter((t): t is RawBoxScoreTeam => Boolean(t));
+  }
+  return [];
+}

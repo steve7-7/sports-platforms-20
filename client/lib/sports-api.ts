@@ -16,13 +16,17 @@
  */
 
 import {
+  buildBoxScore,
   buildLiveMatchesResponse,
+  buildMatchStatistics,
   type HighlightlyMatch,
   type LeagueSummary,
   type LeaguesResponse,
   type LiveMatchesResponse,
+  type BoxScoreResponse,
   type LineupsResponse,
   type MatchDetailResponse,
+  type MatchStatisticsResponse,
 } from '@shared/sports-core';
 
 const RELAY_TIMEOUT_MS = 15000;
@@ -418,7 +422,7 @@ export async function checkSportsHealth(timezone = 'UTC'): Promise<{
  */
 function matchRelayUrl(
   matchId: string,
-  route: 'match' | 'events' | 'lineups',
+  route: 'match' | 'events' | 'lineups' | 'statistics' | 'box-score',
   params: Record<string, string> = {},
 ): string | null {
   const base = env.VITE_SUPABASE_URL?.replace(/\/+$/, '');
@@ -593,4 +597,84 @@ export async function fetchMatchEvents(
   }
 
   throw new Error(server.data?.error || server.error || 'Event feed unavailable');
+}
+
+
+/** Team statistics: possession, shots, corners, fouls, cards, passes, xG. */
+export async function fetchMatchStatistics(
+  matchId: string,
+): Promise<MatchStatisticsResponse & { source_: DataSource }> {
+  const server = await fetchJson(`/api/matches/${encodeURIComponent(matchId)}/statistics`, SERVER_TIMEOUT_MS);
+  if (server.ok && Array.isArray(server.data?.rows) && server.data.rows.length) {
+    return { ...(server.data as MatchStatisticsResponse), source_: 'server' };
+  }
+
+  const matchRelay = matchRelayUrl(matchId, 'statistics');
+  if (matchRelay) {
+    const res = await fetchJson(matchRelay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (res.ok && Array.isArray(res.data?.rows) && res.data.rows.length) {
+      return { ...(res.data as MatchStatisticsResponse), source_: 'relay' };
+    }
+  }
+
+  const relay = relayUrl('statistics', { matchId });
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (res.ok && Array.isArray(res.data?.rows) && res.data.rows.length) {
+      return { ...(res.data as MatchStatisticsResponse), source_: 'relay' };
+    }
+  }
+
+  const snapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `statistics-${matchId}`,
+  );
+  // Snapshots hold the raw provider payload, so rebuild the rows client-side.
+  if (snapshot) {
+    const rebuilt = buildMatchStatistics(matchId, snapshot, { via: 'snapshot' });
+    if (rebuilt?.rows.length) return { ...rebuilt, source_: 'snapshot' };
+  }
+
+  throw new Error(server.data?.error || server.error || 'Match statistics are not available yet');
+}
+
+/** Per-player box score for both teams. */
+export async function fetchBoxScore(
+  matchId: string,
+): Promise<BoxScoreResponse & { source_: DataSource }> {
+  const server = await fetchJson(`/api/matches/${encodeURIComponent(matchId)}/box-score`, SERVER_TIMEOUT_MS);
+  if (server.ok && (server.data?.home || server.data?.away)) {
+    return { ...(server.data as BoxScoreResponse), source_: 'server' };
+  }
+
+  const matchRelay = matchRelayUrl(matchId, 'box-score');
+  if (matchRelay) {
+    const res = await fetchJson(matchRelay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (res.ok && (res.data?.home || res.data?.away)) {
+      return { ...(res.data as BoxScoreResponse), source_: 'relay' };
+    }
+  }
+
+  const relay = relayUrl('box-score', { matchId });
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (res.ok && (res.data?.home || res.data?.away)) {
+      return { ...(res.data as BoxScoreResponse), source_: 'relay' };
+    }
+  }
+
+  const snapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `box-score-${matchId}`,
+  );
+  if (snapshot) {
+    const rebuilt = buildBoxScore(matchId, snapshot, { via: 'snapshot' });
+    if (rebuilt && (rebuilt.home || rebuilt.away)) return { ...rebuilt, source_: 'snapshot' };
+  }
+
+  throw new Error(server.data?.error || server.error || 'Player box score is not available yet');
 }

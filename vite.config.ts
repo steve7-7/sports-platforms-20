@@ -9,7 +9,22 @@ import { createServer } from "./server";
 // from NODE_EXTRA_CA_CERTS when the shell provides it. This lets the dev server
 // reach snapshots/relays over HTTPS instead of failing with
 // UNABLE_TO_VERIFY_LEAF_SIGNATURE.
-const extraCaFile = process.env.NODE_EXTRA_CA_CERTS;
+// Fall back to the sandbox's own CA bundle so the dev server works without
+// extra flags; the preview proxy presents a certificate Node does not trust.
+const CA_CANDIDATES = [
+  process.env.NODE_EXTRA_CA_CERTS,
+  "/usr/local/share/ca-certificates/e2b-ca.crt",
+].filter((candidate): candidate is string => Boolean(candidate));
+
+const extraCaFile = CA_CANDIDATES.find((candidate) => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require("node:fs").existsSync(candidate);
+  } catch {
+    return false;
+  }
+});
+
 if (extraCaFile) {
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires

@@ -107,15 +107,22 @@ export async function fetchViaRelay<T>(
   // Match detail + event feeds live in their own function so the live-scores
   // relay stays untouched; they are also the only legs that expose events.
   const dedicated = route === "match" || route === "events";
+  // Statistics + box scores live in their own function so the verified match and
+  // lineup relays are never redeployed just to ship a new feed.
+  const statsRoute = route === "statistics" || route === "box-score";
   const fn = dedicated
     ? process.env.SUPABASE_MATCH_RELAY_FUNCTION || process.env.VITE_SUPABASE_MATCH_RELAY || "sports-match"
-    : process.env.SUPABASE_RELAY_FUNCTION || process.env.VITE_SUPABASE_RELAY || "sports-relay";
+    : statsRoute
+      ? process.env.SUPABASE_STATS_RELAY_FUNCTION || "sports-stats-v2"
+      : process.env.SUPABASE_RELAY_FUNCTION || process.env.VITE_SUPABASE_RELAY || "sports-relay";
   if (!base) return null;
 
   const anon = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || "";
   const search = new URLSearchParams(params);
   if (dedicated) {
     if (route === "events") search.set("route", "events");
+  } else if (statsRoute) {
+    if (route === "box-score") search.set("route", "box-score");
   } else {
     search.set("path", route.replace(/^\/+/, ""));
   }
