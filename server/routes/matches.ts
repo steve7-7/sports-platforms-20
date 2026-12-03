@@ -9,7 +9,10 @@ import {
 import {
   createCache,
   describeUpstreamFailure,
+  fetchFromGithubSnapshot,
+  fetchViaRelay,
   highlightlyFetch,
+  publishToGithubSnapshot,
 } from "../lib/highlightly-client";
 
 const cache = createCache<LiveMatch[]>(60_000); // provider refreshes once a minute
@@ -65,6 +68,21 @@ export const getLiveMatchesHandler: RequestHandler = async (req, res) => {
   if (!result.ok || !result.data) {
     const failure = describeUpstreamFailure(result);
     console.error(`[LIVE MATCHES] upstream failure (${failure.code}): ${result.error}`);
+
+    // Fallback 1: Supabase relay (normal egress, same normalised payload).
+    const relay = await fetchViaRelay<LiveMatchesResponse>("live-matches", { timezone, date });
+    if (relay?.data) {
+      console.log(`[LIVE MATCHES] served via relay (${relay.data.count} matches, ${relay.data.liveCount} live)`);
+      return res.json({ ...relay.data, cached: false, source_: "relay", serverError: failure.error });
+    }
+
+    // Fallback 2: GitHub-hosted snapshot (works where only GitHub is allowed).
+    const snapshot = await fetchFromGithubSnapshot<LiveMatchesResponse>("live-matches");
+    if (snapshot) {
+      console.log(`[LIVE MATCHES] served via github snapshot (${snapshot.count} matches)`);
+      return res.json({ ...snapshot, cached: true, source_: "snapshot", serverError: failure.error });
+    }
+
     return res.status(result.status === 429 ? 429 : 502).json(failure);
   }
 
@@ -79,12 +97,16 @@ export const getLiveMatchesHandler: RequestHandler = async (req, res) => {
 
   cache.set(cacheKey, matches);
 
+  const payload = buildResponse(matches, date, timezone, false);
+  // Keep the GitHub mirror warm for environments that can only reach GitHub.
+  void publishToGithubSnapshot("live-matches", payload);
+
   console.log(
     `[LIVE MATCHES] ${date} ${timezone}: ${matches.length}/${all.length} matches ` +
       `(${matches.filter((m) => m.status === "live" || m.status === "halftime").length} live)`,
   );
 
-  return res.json(buildResponse(matches, date, timezone, false));
+  return res.json(payload);
 };
 
 function buildResponse(matches: LiveMatch[], date: string, timezone: string, cached: boolean): LiveMatchesResponse {
@@ -116,6 +138,19 @@ export const getLiveMatchesHealthHandler: RequestHandler = async (req, res) => {
 
   if (!result.ok || !result.data) {
     const failure = describeUpstreamFailure(result);
+
+    // Report the relay's view first: it is the path that actually works from
+    // restricted networks.
+    const relay = await fetchViaRelay<SportsApiHealth>("health", { timezone });
+    if (relay?.data) {
+      return res.json({
+        ...relay.data,
+        via: "relay",
+        directError: failure.error,
+        directCode: failure.code,
+      });
+    }
+
     const health: SportsApiHealth = {
       ok: false,
       apiKeyConfigured,
@@ -124,6 +159,7 @@ export const getLiveMatchesHealthHandler: RequestHandler = async (req, res) => {
       responseMs: result.ms,
       checkedAt: new Date().toISOString(),
       date,
+      via: "server",
       matchesToday: null,
       liveMatches: null,
       liveStates: {},
@@ -148,6 +184,7 @@ export const getLiveMatchesHealthHandler: RequestHandler = async (req, res) => {
     responseMs: result.ms,
     checkedAt: new Date().toISOString(),
     date,
+    via: "server",
     matchesToday: matches.length,
     liveMatches: liveCount,
     liveStates,

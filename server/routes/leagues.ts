@@ -1,6 +1,6 @@
 import type { RequestHandler } from "express";
 import type { LeagueSummary, LeaguesResponse, StandingsResponse } from "@shared/api";
-import { createCache, describeUpstreamFailure, highlightlyFetch } from "../lib/highlightly-client";
+import { createCache, describeUpstreamFailure, fetchViaRelay, highlightlyFetch } from "../lib/highlightly-client";
 
 const leaguesCache = createCache<LeaguesResponse>(60 * 60 * 1000); // refreshed a few times a day
 const standingsCache = createCache<StandingsResponse>(60 * 60 * 1000);
@@ -77,6 +77,13 @@ export const getLeaguesHandler: RequestHandler = async (req, res) => {
   if (!result.ok || !result.data) {
     const failure = describeUpstreamFailure(result);
     console.error(`[LEAGUES] ${failure.code}: ${result.error}`);
+
+    const relay = await fetchViaRelay<LeaguesResponse>("leagues", { limit: String(limit), offset: String(offset) });
+    if (relay?.data) {
+      leaguesCache.set(cacheKey, relay.data);
+      return res.json({ ...relay.data, source_: "relay" });
+    }
+
     return res.status(502).json(failure);
   }
 

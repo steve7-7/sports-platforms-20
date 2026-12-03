@@ -7,6 +7,7 @@ import LeagueGrid from '@/components/LeagueGrid';
 import LeagueStandings from '@/components/LeagueStandings';
 import TopScorers from '@/components/TopScorers';
 import HeroSection from '@/components/HeroSection';
+import LiveDataStatus from '@/components/LiveDataStatus';
 import { useLiveMatches } from '@/hooks/useLiveMatches';
 import { useLeagues } from '@/hooks/useLeagues';
 import MatchSkeleton from '@/components/MatchSkeleton';
@@ -40,7 +41,9 @@ const stats = [
 
 export default function Index() {
   const [activeTab, setActiveTab] = useState('all');
-  const { matches, loading, error } = useLiveMatches();
+  const { matches, loading, error, liveCount, source, updatedAt } = useLiveMatches({
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
   const { leagues, loading: leaguesLoading, error: leaguesError } = useLeagues();
 
   return (
@@ -139,7 +142,7 @@ export default function Index() {
       <HeroSection />
 
       <main className="max-w-7xl mx-auto px-4 py-8">
-
+        <LiveDataStatus />
 
         {/* Three Column Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-8">
@@ -203,7 +206,31 @@ export default function Index() {
           <div>
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold">Live Scores</h3>
-              <div className="text-xs text-gray-400">{matches.length} matches</div>
+              <div className="flex items-center gap-2 text-xs text-gray-400">
+                {liveCount > 0 && (
+                  <span className="inline-flex items-center gap-1 text-red-400 font-semibold">
+                    <span className="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse" />
+                    {liveCount} live
+                  </span>
+                )}
+                <span>{matches.length} matches</span>
+                {source && (
+                  <span
+                    title={
+                      source === 'relay'
+                        ? 'Served by the Supabase relay because the app server cannot reach the sports API from this network'
+                        : `Fetched by the app server${updatedAt ? ` at ${new Date(updatedAt).toLocaleTimeString()}` : ''}`
+                    }
+                    className={`px-2 py-0.5 rounded border ${
+                      source === 'relay'
+                        ? 'border-purple-500/40 text-purple-300 bg-purple-500/10'
+                        : 'border-emerald-500/40 text-emerald-300 bg-emerald-500/10'
+                    }`}
+                  >
+                    {source === 'relay' ? 'via relay' : 'direct'}
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="space-y-2 mb-4">

@@ -5,7 +5,7 @@ import {
   parseScore,
   todayInTimezone,
   type HighlightlyMatch,
-} from "./highlightly";
+} from "../../shared/sports-core";
 
 const fixture: HighlightlyMatch = {
   id: 489389,

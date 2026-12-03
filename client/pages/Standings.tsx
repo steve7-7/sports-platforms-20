@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import type { LeagueSummary, StandingsResponse, StandingsRow } from '@shared/api';
+import type { LeagueSummary, StandingsRow } from '@shared/sports-core';
+import { fetchLeagues, fetchStandings } from '@/lib/sports-api';
 
 type League = LeagueSummary;
 
@@ -18,13 +19,8 @@ export default function Standings() {
   const leaguesQuery = useQuery({
     queryKey: ['leagues'],
     queryFn: async () => {
-      const res = await fetch('/api/leagues?limit=100');
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => ({ error: 'Unknown error' }));
-        throw new Error(errorData.error || `Failed to fetch leagues (${res.status})`);
-      }
-      const data = await res.json();
-      return (data.leagues || []) as League[];
+      const data = await fetchLeagues({ limit: 100 });
+      return data.leagues as League[];
     },
   });
 
@@ -40,14 +36,7 @@ export default function Standings() {
   // Standings need both a league and a season, per the provider's API.
   const standingsQuery = useQuery({
     queryKey: ['standings', leagueId, season],
-    queryFn: async () => {
-      const res = await fetch(`/api/leagues/${leagueId}/standings?season=${season}`);
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => ({ error: 'Unknown error' }));
-        throw new Error(errorData.error || `Failed to fetch standings (${res.status})`);
-      }
-      return (await res.json()) as StandingsResponse;
-    },
+    queryFn: () => fetchStandings(leagueId, season as number),
     enabled: !!leagueId && !!season,
   });
 

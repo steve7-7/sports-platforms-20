@@ -12,7 +12,9 @@ import { Autoplay } from "swiper/modules";
 import "swiper/css";
 
 export default function HeroSection() {
-  const { matches, loading, error } = useLiveMatches();
+  const { matches, loading, error, source } = useLiveMatches({
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
   const featuredMatch = matches[0];
 
   return (
@@ -185,13 +187,21 @@ export default function HeroSection() {
                     {featuredMatch.league || 'Football'}
                   </span>
 
-                  <div className="flex items-center gap-2 text-red-400">
-                    <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
-                    LIVE
-                    <span className="text-emerald-400">
-                      {featuredMatch.minute}'
+                  {featuredMatch.status === 'live' || featuredMatch.status === 'halftime' ? (
+                    <div className="flex items-center gap-2 text-red-400">
+                      <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
+                      {featuredMatch.status === 'halftime' ? 'HALF TIME' : 'LIVE'}
+                      {featuredMatch.minute > 0 && (
+                        <span className="text-emerald-400">{featuredMatch.minute}'</span>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-slate-400 text-sm">
+                      {featuredMatch.status === 'upcoming'
+                        ? `Kick-off ${featuredMatch.time || featuredMatch.date || 'soon'}`
+                        : featuredMatch.state}
                     </span>
-                  </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-3 items-center">

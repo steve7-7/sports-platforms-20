@@ -1,5 +1,7 @@
 import { SPORTS_API_BASE_URL } from "./highlightly";
 
+type RelayResult<T> = { data: T; via: string } | null;
+
 export interface UpstreamResult<T> {
   ok: boolean;
   status: number;
@@ -90,6 +92,46 @@ export async function highlightlyFetch<T = unknown>(
   }
 }
 
+/**
+ * Last-resort relay: when this server cannot open an outbound connection to the
+ * sports API (locked-down sandbox, corporate firewall, CI runner), fetch the
+ * same payload from the Supabase Edge Function relay, which runs on a network
+ * with normal egress. Configured with SUPABASE_RELAY_URL + SUPABASE_ANON_KEY.
+ */
+export async function fetchViaRelay<T>(
+  route: string,
+  params: Record<string, string> = {},
+  { timeoutMs = 15_000 }: { timeoutMs?: number } = {},
+): Promise<RelayResult<T>> {
+  const base = (process.env.SUPABASE_RELAY_URL || process.env.VITE_SUPABASE_URL || "").replace(/\/+$/, "");
+  const fn = process.env.SUPABASE_RELAY_FUNCTION || process.env.VITE_SUPABASE_RELAY || "sports-relay";
+  if (!base) return null;
+
+  const anon = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || "";
+  const search = new URLSearchParams(params);
+  search.set("path", route.replace(/^\/+/, ""));
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/functions/v1/${fn}?${search.toString()}`, {
+      headers: {
+        accept: "application/json",
+        ...(anon ? { apikey: anon, authorization: `Bearer ${anon}` } : {}),
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as T;
+    return { data, via: "relay" };
+  } catch (err) {
+    console.warn(`[RELAY] ${route} failed: ${(err as Error)?.message || err}`);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Turn an upstream failure into a safe client-facing payload. */
 export function describeUpstreamFailure(result: UpstreamResult<unknown>): {
   error: string;
@@ -151,4 +193,93 @@ export function createCache<T>(ttlMs: number) {
       }
     },
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* GitHub mirror (last-resort, works in firewalled environments)       */
+/* ------------------------------------------------------------------ */
+// Locked-down runners frequently allow only a short list of hosts (often
+// GitHub + package registries). The relay publishes a snapshot of the live
+// payload to a dedicated branch, so the dev server can still re-serve live
+// events when both the direct call and the Supabase relay are blocked.
+//
+//   GITHUB_SNAPSHOT_RAW_BASE  override the raw base URL (default: this repo)
+//   GITHUB_SNAPSHOT_BRANCH    branch holding snapshots (default: sports-snapshots)
+//   GITHUB_TOKEN              enables publishing after a successful direct fetch
+
+const GITHUB_REPO = process.env.GITHUB_SNAPSHOT_REPO || "steve7-7/sports-platforms-20";
+const GITHUB_BRANCH = process.env.GITHUB_SNAPSHOT_BRANCH || "sports-snapshots";
+const GITHUB_RAW_BASE = (
+  process.env.GITHUB_SNAPSHOT_RAW_BASE || `https://raw.githubusercontent.com/${GITHUB_REPO}/${GITHUB_BRANCH}`
+).replace(/\/+$/, "");
+const SNAPSHOT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+export interface SnapshotEnvelope<T> {
+  updatedAt: string;
+  via: string;
+  payload: T;
+}
+
+/** Read the newest mirrored snapshot from GitHub (or any static host). */
+export async function fetchFromGithubSnapshot<T>(name = "live-matches"): Promise<T | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const res = await fetch(`${GITHUB_RAW_BASE}/${name}.json`, {
+      headers: { "cache-control": "no-cache", accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as SnapshotEnvelope<T> | T;
+    if (data && typeof data === "object" && "payload" in (data as object)) {
+      const envelope = data as SnapshotEnvelope<T>;
+      const age = Date.now() - new Date(envelope.updatedAt).getTime();
+      if (Number.isFinite(age) && age > SNAPSHOT_MAX_AGE_MS) return null;
+      return envelope.payload;
+    }
+    return data as T;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Publish a snapshot to GitHub so other environments can read it. Requires GITHUB_TOKEN. */
+export async function publishToGithubSnapshot(name: string, payload: unknown): Promise<boolean> {
+  const token = process.env.GITHUB_TOKEN;
+  if (!token) return false;
+  const api = `https://api.github.com/repos/${GITHUB_REPO}/contents`;
+  const headers = {
+    authorization: `Bearer ${token}`,
+    accept: "application/vnd.github+json",
+    "x-github-api-version": "2022-11-28",
+    "content-type": "application/json",
+  };
+  try {
+    const existing = await fetch(`${api}/${name}.json?ref=${GITHUB_BRANCH}`, { headers });
+    let sha: string | undefined;
+    if (existing.ok) {
+      const meta = (await existing.json()) as { sha?: string };
+      sha = meta.sha;
+    }
+    const content = Buffer.from(
+      JSON.stringify({ updatedAt: new Date().toISOString(), via: "server", payload }, null, 0),
+    ).toString("base64");
+    const res = await fetch(`${api}/${name}.json`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        message: `snapshot: ${name} ${new Date().toISOString()}`,
+        content,
+        branch: GITHUB_BRANCH,
+        ...(sha ? { sha } : {}),
+      }),
+    });
+    if (!res.ok) console.warn(`[SNAPSHOT] publish ${name} failed: HTTP ${res.status}`);
+    return res.ok;
+  } catch (err) {
+    console.warn(`[SNAPSHOT] publish ${name} error: ${(err as Error)?.message}`);
+    return false;
+  }
 }

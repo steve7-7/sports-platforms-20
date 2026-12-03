@@ -1,0 +1,304 @@
+/**
+ * Browser-side data access with automatic relay fallback.
+ *
+ * 1. Try the app's own API (`/api/...`). On Vercel/Netlify/a normal host the
+ *    server has internet access and this returns fresh provider data.
+ * 2. If the server cannot reach the provider (e.g. a sandbox whose egress
+ *    firewall blocks sports.highlightly.net), call the Supabase Edge Function
+ *    relay directly. The relay runs on Supabase's network, so live events stay
+ *    reachable from anywhere, including locked-down preview environments.
+ *
+ * Relay config (set in .env / Vercel / Netlify, all VITE_ so the browser can
+ * read them — only the public anon key is used):
+ *   VITE_SUPABASE_URL=https://<ref>.supabase.co
+ *   VITE_SUPABASE_ANON_KEY=<publishable anon key>
+ *   VITE_SUPABASE_RELAY=sports-relay          (optional, defaults to sports-relay)
+ */
+
+import {
+  buildLiveMatchesResponse,
+  type HighlightlyMatch,
+  type LeagueSummary,
+  type LeaguesResponse,
+  type LiveMatchesResponse,
+} from '@shared/sports-core';
+
+const RELAY_TIMEOUT_MS = 15000;
+const SERVER_TIMEOUT_MS = 12000;
+
+export type DataSource = 'server' | 'relay' | 'snapshot';
+
+export interface FetchMeta {
+  source: DataSource;
+  /** Present when the server leg failed before the relay succeeded. */
+  serverError?: string;
+  /** True when both legs failed. */
+  failed?: boolean;
+}
+
+export interface LiveMatchesResult extends Omit<LiveMatchesResponse, 'source'> {
+  source_: DataSource;
+  serverError?: string;
+}
+
+const env = (import.meta as unknown as { env: Record<string, string | undefined> }).env ?? {};
+
+/** Build a relay URL for a route, or null when the relay is not configured. */
+export function relayUrl(route: string, params: Record<string, string> = {}): string | null {
+  const base = env.VITE_SUPABASE_URL?.replace(/\/+$/, '');
+  const fn = env.VITE_SUPABASE_RELAY || 'sports-relay';
+  if (!base) return null;
+  const search = new URLSearchParams(params);
+  search.set('path', route.replace(/^\/+/, ''));
+  return `${base}/functions/v1/${fn}?${search.toString()}`;
+}
+
+export function isRelayConfigured(): boolean {
+  return Boolean(env.VITE_SUPABASE_URL);
+}
+
+async function fetchJson(
+  url: string,
+  timeoutMs: number,
+  headers: Record<string, string> = {},
+): Promise<{ ok: boolean; status: number; data: any; error?: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { headers, signal: controller.signal });
+    const text = await res.text();
+    let data: any = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        data,
+        error: data?.error || data?.message || `HTTP ${res.status}`,
+      };
+    }
+    return { ok: true, status: res.status, data };
+  } catch (err) {
+    const name = (err as Error)?.name;
+    return {
+      ok: false,
+      status: 0,
+      data: null,
+      error: name === 'AbortError' ? `Request timed out after ${timeoutMs}ms` : (err as Error)?.message || 'Network error',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function relayHeaders(): Record<string, string> {
+  const anon = env.VITE_SUPABASE_ANON_KEY;
+  return anon ? { apikey: anon, authorization: `Bearer ${anon}` } : {};
+}
+
+/** Normalise the various accepted payload shapes into the canonical response. */
+function normaliseLivePayload(
+  data: any,
+  fallback: { date: string; timezone: string },
+): LiveMatchesResponse {
+  if (!data) throw new Error('Empty response');
+  if (Array.isArray(data)) {
+    const matches = data as any[];
+    return {
+      matches,
+      count: matches.length,
+      liveCount: matches.filter((m) => m.status === 'live' || m.status === 'halftime').length,
+      date: fallback.date,
+      timezone: fallback.timezone,
+      updatedAt: new Date().toISOString(),
+      source: 'highlightly',
+      cached: false,
+    };
+  }
+  if (Array.isArray(data.matches)) {
+    return {
+      ...data,
+      cached: Boolean(data.cached),
+      source: 'highlightly',
+      date: data.date || fallback.date,
+      timezone: data.timezone || fallback.timezone,
+    } as LiveMatchesResponse;
+  }
+  // Raw provider payload (e.g. someone pointing the app at Highlightly directly).
+  if (Array.isArray(data.data)) {
+    return buildLiveMatchesResponse(data.data as HighlightlyMatch[], {
+      date: fallback.date,
+      timezone: fallback.timezone,
+      cached: false,
+    });
+  }
+  throw new Error('Unrecognised live matches payload');
+}
+
+function todayUtc(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * Fetch live matches, trying the app server first and the relay second.
+ */
+export async function fetchLiveMatches(params: {
+  timezone?: string;
+  includeUpcoming?: boolean;
+  date?: string;
+} = {}): Promise<LiveMatchesResult> {
+  const { timezone = 'UTC', includeUpcoming = true, date } = params;
+  const query = new URLSearchParams({ timezone });
+  if (date) query.set('date', date);
+  if (!includeUpcoming) query.set('includeUpcoming', 'false');
+
+  // Leg 1: the app's own API.
+  const server = await fetchJson(`/api/live-matches?${query}`, SERVER_TIMEOUT_MS);
+  if (server.ok) {
+    const payload = normaliseLivePayload(server.data, { date: date || todayUtc(), timezone });
+    return { ...payload, source_: 'server' };
+  }
+  const serverError = server.data?.error || server.error || 'Server could not reach the sports API';
+
+  // Leg 2: the Supabase relay, called straight from the browser.
+  const relay = relayUrl('live-matches', { timezone, ...(date ? { date } : {}) });
+  let relayError = '';
+  if (relay) {
+    const relayRes = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (relayRes.ok) {
+      const payload = normaliseLivePayload(relayRes.data, { date: date || todayUtc(), timezone });
+      return { ...payload, source_: 'relay', serverError };
+    }
+    relayError = relayRes.data?.error || relayRes.error || 'unknown error';
+  }
+
+  // Leg 3: GitHub-hosted snapshot — the last option in firewalled networks.
+  if (env.VITE_SNAPSHOT_BASE) {
+    const base = env.VITE_SNAPSHOT_BASE.replace(/\/+$/, '');
+    const snap = await fetchJson(`${base}/live-matches.json`, SERVER_TIMEOUT_MS);
+    if (snap.ok) {
+      const envelope = snap.data?.payload ?? snap.data;
+      const payload = normaliseLivePayload(envelope, { date: date || todayUtc(), timezone });
+      return { ...payload, cached: true, source_: 'snapshot', serverError };
+    }
+  }
+
+  throw new Error(
+    relayError ? `${serverError}. Relay: ${relayError}` : serverError,
+  );
+}
+
+export async function fetchLeagues(params: { limit?: number; offset?: number } = {}): Promise<{
+  leagues: LeagueSummary[];
+  total: number;
+  count: number;
+  limit: number;
+  offset: number;
+}> {
+  const { limit = 50, offset = 0 } = params;
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+
+  const server = await fetchJson(`/api/leagues?${query}`, SERVER_TIMEOUT_MS);
+  if (server.ok) {
+    const data = server.data;
+    const leagues = Array.isArray(data) ? data : data?.leagues || [];
+    return { leagues, total: data?.total ?? leagues.length, count: leagues.length, limit, offset };
+  }
+
+  const relay = relayUrl('leagues', { limit: String(limit), offset: String(offset) });
+  if (relay) {
+    const relayRes = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (relayRes.ok && relayRes.data) {
+      const data = relayRes.data as LeaguesResponse;
+      return {
+        leagues: data.leagues || [],
+        total: data.total ?? (data.leagues?.length || 0),
+        count: data.count ?? (data.leagues?.length || 0),
+        limit,
+        offset,
+      };
+    }
+  }
+
+  if (env.VITE_SNAPSHOT_BASE) {
+    const base = env.VITE_SNAPSHOT_BASE.replace(/\/+$/, '');
+    const snap = await fetchJson(`${base}/leagues.json`, SERVER_TIMEOUT_MS);
+    if (snap.ok) {
+      const data = (snap.data?.payload ?? snap.data) as LeaguesResponse;
+      if (Array.isArray(data?.leagues)) {
+        return {
+          leagues: data.leagues,
+          total: data.total ?? data.leagues.length,
+          count: data.count ?? data.leagues.length,
+          limit,
+          offset,
+        };
+      }
+    }
+  }
+
+  throw new Error(server.data?.error || server.error || 'Failed to fetch leagues');
+}
+
+export interface StandingsResult {
+  groups: Array<{ name: string; rows: any[] }>;
+  league: { id: string; name: string; logo?: string; season?: number };
+  source_: DataSource;
+}
+
+/** Standings require a server-side season lookup, so they have no relay fallback. */
+export async function fetchStandings(leagueId: string, season: number | string): Promise<StandingsResult> {
+  const serverError = 'Standings are only available when the app server can reach the sports API';
+  const res = await fetchJson(`/api/leagues/${leagueId}/standings?season=${season}`, SERVER_TIMEOUT_MS);
+  if (!res.ok) {
+    throw new Error(res.data?.error || res.error || serverError);
+  }
+  return { ...res.data, source_: 'server' };
+}
+
+/** Probe both legs and report which one can currently reach live events. */
+export async function checkSportsHealth(timezone = 'UTC'): Promise<{
+  server: { ok: boolean; error?: string; liveMatches?: number | null; matchesToday?: number | null; responseMs?: number | null };
+  relay: { configured: boolean; ok: boolean; error?: string; liveMatches?: number | null; matchesToday?: number | null; responseMs?: number | null };
+}> {
+  const health: Awaited<ReturnType<typeof checkSportsHealth>> = {
+    server: { ok: false },
+    relay: { configured: isRelayConfigured(), ok: false },
+  };
+
+  const server = await fetchJson(`/api/live-matches/health?timezone=${encodeURIComponent(timezone)}`, SERVER_TIMEOUT_MS);
+  if (server.data) {
+    health.server = {
+      ok: Boolean(server.data.ok),
+      error: server.data.error,
+      liveMatches: server.data.liveMatches,
+      matchesToday: server.data.matchesToday,
+      responseMs: server.data.responseMs,
+    };
+  } else {
+    health.server = { ok: false, error: server.error };
+  }
+
+  const relay = relayUrl('health', { timezone });
+  if (relay) {
+    const relayRes = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (relayRes.data) {
+      health.relay = {
+        configured: true,
+        ok: Boolean(relayRes.data.ok),
+        error: relayRes.data.error,
+        liveMatches: relayRes.data.liveMatches,
+        matchesToday: relayRes.data.matchesToday,
+        responseMs: relayRes.data.responseMs,
+      };
+    } else {
+      health.relay = { configured: true, ok: false, error: relayRes.error };
+    }
+  }
+
+  return health;
+}

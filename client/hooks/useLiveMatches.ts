@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { LiveMatch, LiveMatchesResponse } from '@shared/api';
+import type { LiveMatch } from '@shared/sports-core';
+import { fetchLiveMatches, type DataSource } from '@/lib/sports-api';
 
 export type Match = LiveMatch;
 
@@ -15,32 +16,23 @@ export interface UseLiveMatchesOptions {
 export function useLiveMatches(options: UseLiveMatchesOptions | number = {}) {
   const opts: UseLiveMatchesOptions =
     typeof options === 'number' ? { refreshInterval: options } : options;
-  const { refreshInterval = 30000, timezone, includeUpcoming = true } = opts;
+  const { refreshInterval = 30000, timezone = 'UTC', includeUpcoming = true } = opts;
 
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [liveCount, setLiveCount] = useState(0);
+  const [source, setSource] = useState<DataSource | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
 
   const fetchMatches = async (isInitial = false) => {
     try {
       if (isInitial) setLoading(true);
-      const params = new URLSearchParams();
-      if (timezone) params.set('timezone', timezone);
-      if (!includeUpcoming) params.set('includeUpcoming', 'false');
-      const qs = params.toString();
-
-      const res = await fetch(`/api/live-matches${qs ? `?${qs}` : ''}`);
-      const data = await res.json().catch(() => null);
-
-      if (!res.ok) {
-        throw new Error(data?.error || `Failed to fetch matches (${res.status})`);
-      }
-
-      const payload = data as LiveMatchesResponse | Match[];
-      const list = Array.isArray(payload) ? payload : payload.matches || [];
-      setMatches(list);
-      setLiveCount(Array.isArray(payload) ? list.length : payload.liveCount ?? 0);
+      const payload = await fetchLiveMatches({ timezone, includeUpcoming });
+      setMatches(payload.matches);
+      setLiveCount(payload.liveCount ?? 0);
+      setSource(payload.source_);
+      setUpdatedAt(payload.updatedAt);
       setError(null);
     } catch (err) {
       console.error('Error fetching live matches:', err);
@@ -56,5 +48,5 @@ export function useLiveMatches(options: UseLiveMatchesOptions | number = {}) {
     return () => clearInterval(interval);
   }, [refreshInterval, timezone, includeUpcoming]);
 
-  return { matches, loading, error, liveCount, refetch: fetchMatches };
+  return { matches, loading, error, liveCount, source, updatedAt, refetch: fetchMatches };
 }
