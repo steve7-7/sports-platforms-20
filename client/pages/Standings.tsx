@@ -12,6 +12,57 @@ function getCountryName(country?: { code?: string; name?: string; logo?: string 
   return country.name || country.code || '';
 }
 
+
+const ZONE_STYLES: Record<string, { bar: string; label: string; text: string }> = {
+  champions: { bar: 'bg-blue-500', label: 'Champions League', text: 'text-blue-300' },
+  europa: { bar: 'bg-orange-500', label: 'Europa League', text: 'text-orange-300' },
+  conference: { bar: 'bg-emerald-500', label: 'Conference League', text: 'text-emerald-300' },
+  relegation: { bar: 'bg-red-500', label: 'Relegation', text: 'text-red-300' },
+};
+
+function FormBadge({ results }: { results?: ('W' | 'D' | 'L')[] }) {
+  if (!results || !results.length) {
+    return <span className="text-gray-600 text-xs">—</span>;
+  }
+  return (
+    <div className="flex items-center gap-1">
+      {results.map((r, i) => (
+        <span
+          key={`${r}-${i}`}
+          title={r === 'W' ? 'Win' : r === 'D' ? 'Draw' : 'Loss'}
+          className={`w-5 h-5 rounded text-[10px] font-bold flex items-center justify-center ${
+            r === 'W'
+              ? 'bg-green-500/20 text-green-400 border border-green-500/40'
+              : r === 'D'
+                ? 'bg-gray-500/20 text-gray-300 border border-gray-500/40'
+                : 'bg-red-500/20 text-red-400 border border-red-500/40'
+          }`}
+        >
+          {r}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function ZoneLegend({ zones }: { zones: string[] }) {
+  if (!zones.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-4 mb-3 text-[11px] text-gray-400">
+      {zones.map((z) => {
+        const style = ZONE_STYLES[z];
+        if (!style) return null;
+        return (
+          <span key={z} className="inline-flex items-center gap-1.5">
+            <span className={`w-2.5 h-2.5 rounded-sm ${style.bar}`} />
+            {style.label}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function Standings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [leagues, setLeagues] = useState<League[]>([]);
@@ -42,10 +93,22 @@ export default function Standings() {
 
   const groups = standingsQuery.data?.groups || [];
   const [activeGroup, setActiveGroup] = useState(0);
+  const [tableView, setTableView] = useState<'overall' | 'home' | 'away'>('overall');
   const standings: StandingsRow[] = useMemo(
     () => groups[Math.min(activeGroup, Math.max(groups.length - 1, 0))]?.rows || [],
     [groups, activeGroup],
   );
+
+  const activeRows = standings;
+  const zones = Array.from(
+    new Set(activeRows.map((r) => r.zone).filter((z): z is NonNullable<StandingsRow['zone']> => Boolean(z))),
+  );
+  const hasSplits = activeRows.some((r) => r.home && r.away);
+  const cellStats = (row: StandingsRow) => {
+    if (tableView === 'home' && row.home) return row.home;
+    if (tableView === 'away' && row.away) return row.away;
+    return row;
+  };
 
   return (
     <div className="min-h-screen bg-[#0a1128] text-white">
@@ -79,6 +142,25 @@ export default function Standings() {
             })}
           </select>
         </div>
+
+        {/* Table view toggle (overall / home / away) */}
+        {hasSplits && (
+          <div className="mb-6 flex gap-2">
+            {(['overall', 'home', 'away'] as const).map((view) => (
+              <button
+                key={view}
+                onClick={() => setTableView(view)}
+                className={`px-3 py-1 rounded text-sm capitalize transition-colors ${
+                  tableView === view
+                    ? 'bg-[#00ff88] text-black font-semibold'
+                    : 'bg-[#0f172e] border border-[#1e2940] text-gray-300 hover:border-[#2e3a50]'
+                }`}
+              >
+                {view}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Selected League Info */}
         {selectedLeague && (
@@ -147,6 +229,7 @@ export default function Standings() {
         {/* Standings Table */}
         {standings.length > 0 && (
           <div className="overflow-x-auto">
+            <ZoneLegend zones={zones} />
             <table className="w-full">
               <thead>
                 <tr className="border-b border-[#1e2940] bg-[#0f172e]">
@@ -159,6 +242,7 @@ export default function Standings() {
                   <th className="text-center py-3 px-2 font-semibold text-gray-400 text-sm">GF</th>
                   <th className="text-center py-3 px-2 font-semibold text-gray-400 text-sm">GA</th>
                   <th className="text-center py-3 px-2 font-semibold text-gray-400 text-sm">GD</th>
+                  <th className="text-center py-3 px-2 font-semibold text-gray-400 text-sm">FORM</th>
                   <th className="text-right py-3 px-3 font-semibold text-gray-400">PTS</th>
                 </tr>
               </thead>
@@ -168,7 +252,17 @@ export default function Standings() {
                     key={row.team.id}
                     className="border-b border-[#1e2940] hover:bg-[#0f172e]/50 transition-colors"
                   >
-                    <td className="py-3 px-3 text-gray-400 font-semibold">{row.rank}</td>
+                    <td className="py-3 px-3 text-gray-400 font-semibold">
+                      <span className="inline-flex items-center gap-2">
+                        {row.zone && (
+                          <span
+                            className={`w-1 h-5 rounded-sm ${ZONE_STYLES[row.zone]?.bar || ''}`}
+                            title={ZONE_STYLES[row.zone]?.label}
+                          />
+                        )}
+                        {row.rank}
+                      </span>
+                    </td>
                     <td className="py-3 px-3 flex items-center gap-2">
                       {row.team.logo && (
                         <img
@@ -180,25 +274,37 @@ export default function Standings() {
                       <span className="font-medium">{row.team.name}</span>
                     </td>
                     <td className="text-center py-3 px-2 text-gray-300 text-sm">
-                      {row.played}
+                      {cellStats(row).played}
                     </td>
                     <td className="text-center py-3 px-2 text-gray-300 text-sm text-green-400">
-                      {row.wins}
+                      {cellStats(row).wins}
                     </td>
                     <td className="text-center py-3 px-2 text-gray-300 text-sm text-yellow-400">
-                      {row.draws}
+                      {cellStats(row).draws}
                     </td>
                     <td className="text-center py-3 px-2 text-gray-300 text-sm text-red-400">
-                      {row.losses}
+                      {cellStats(row).losses}
                     </td>
-                    <td className="text-center py-3 px-2 text-gray-300 text-sm">{row.goalsFor}</td>
-                    <td className="text-center py-3 px-2 text-gray-300 text-sm">{row.goalsAgainst}</td>
+                    <td className="text-center py-3 px-2 text-gray-300 text-sm">{cellStats(row).goalsFor}</td>
+                    <td className="text-center py-3 px-2 text-gray-300 text-sm">{cellStats(row).goalsAgainst}</td>
                     <td className={`text-center py-3 px-2 text-sm font-medium ${
-                      row.goalDifference > 0 ? 'text-green-400' : row.goalDifference < 0 ? 'text-red-400' : 'text-gray-300'
+                      cellStats(row).goalDifference > 0 ? 'text-green-400' : cellStats(row).goalDifference < 0 ? 'text-red-400' : 'text-gray-300'
                     }`}>
-                      {row.goalDifference > 0 ? '+' : ''}{row.goalDifference}
+                      {cellStats(row).goalDifference > 0 ? '+' : ''}{cellStats(row).goalDifference}
                     </td>
-                    <td className="text-right py-3 px-3 font-bold text-lg">{row.points}</td>
+                    <td className="text-center py-3 px-2">
+                      <div className="flex justify-center">
+                        <FormBadge results={row.form} />
+                      </div>
+                    </td>
+                    <td className="text-right py-3 px-3 font-bold text-lg">
+                      {row.points}
+                      {row.pointsPerGame != null && (
+                        <span className="block text-[10px] font-normal text-gray-500">
+                          {row.pointsPerGame.toFixed(2)} ppg
+                        </span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

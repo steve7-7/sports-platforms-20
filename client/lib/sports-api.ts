@@ -21,6 +21,7 @@ import {
   type LeagueSummary,
   type LeaguesResponse,
   type LiveMatchesResponse,
+  type LineupsResponse,
   type MatchDetailResponse,
 } from '@shared/sports-core';
 
@@ -301,11 +302,69 @@ export interface StandingsResult {
 /** Standings require a server-side season lookup, so they have no relay fallback. */
 export async function fetchStandings(leagueId: string, season: number | string): Promise<StandingsResult> {
   const serverError = 'Standings are only available when the app server can reach the sports API';
+
   const res = await fetchJson(`/api/leagues/${leagueId}/standings?season=${season}`, SERVER_TIMEOUT_MS);
-  if (!res.ok) {
-    throw new Error(res.data?.error || res.error || serverError);
+  if (res.ok && res.data?.groups) {
+    return { ...res.data, source_: 'server' };
   }
-  return { ...res.data, source_: 'server' };
+
+  // Relay: the same normalised table, served from Supabase's network.
+  const relay = relayUrl('standings', { leagueId, season: String(season) });
+  if (relay) {
+    const relayRes = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (relayRes.ok && relayRes.data?.groups?.length) {
+      return { ...relayRes.data, source_: 'relay' };
+    }
+  }
+
+  // Snapshot mirror written by a previous successful read.
+  const snapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `standings-${leagueId}-${season}`,
+  );
+  if (snapshot?.groups?.length) {
+    return { ...snapshot, source_: 'snapshot' };
+  }
+
+  throw new Error(res.data?.error || res.error || serverError);
+}
+
+/** Confirmed lineups: formations, starting XI and bench for both teams. */
+export async function fetchLineups(matchId: string): Promise<LineupsResponse & { source_: DataSource }> {
+  const server = await fetchJson(`/api/matches/${encodeURIComponent(matchId)}/lineups`, SERVER_TIMEOUT_MS);
+  if (server.ok && server.data && (server.data.home || server.data.away)) {
+    return { ...(server.data as LineupsResponse), source_: 'server' };
+  }
+
+  const matchRelay = matchRelayUrl(matchId, 'lineups');
+  if (matchRelay) {
+    const res = await fetchJson(matchRelay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (res.ok && res.data && (res.data.home || res.data.away)) {
+      return { ...(res.data as LineupsResponse), source_: 'relay' };
+    }
+  }
+
+  const relay = relayUrl('lineups', { matchId });
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (res.ok && res.data && (res.data.home || res.data.away)) {
+      return { ...(res.data as LineupsResponse), source_: 'relay' };
+    }
+  }
+
+  const snapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `lineups-${matchId}`,
+  );
+  if (snapshot && (snapshot.home || snapshot.away)) {
+    return { ...(snapshot as LineupsResponse), source_: 'snapshot' };
+  }
+
+  throw new Error(server.data?.error || server.error || 'Lineups are not published for this match yet');
 }
 
 /** Probe both legs and report which one can currently reach live events. */
@@ -357,11 +416,15 @@ export async function checkSportsHealth(timezone = 'UTC'): Promise<{
  * sports-relay so event feeds keep working even where only this function is
  * reachable, and so the live-scores relay stays untouched.
  */
-function matchRelayUrl(matchId: string, route: 'match' | 'events', params: Record<string, string> = {}): string | null {
+function matchRelayUrl(
+  matchId: string,
+  route: 'match' | 'events' | 'lineups',
+  params: Record<string, string> = {},
+): string | null {
   const base = env.VITE_SUPABASE_URL?.replace(/\/+$/, '');
   if (!base) return null;
   const search = new URLSearchParams({ matchId, ...params });
-  if (route === 'events') search.set('route', 'events');
+  if (route !== 'match') search.set('route', route);
   return `${base}/functions/v1/${env.VITE_SUPABASE_MATCH_RELAY || 'sports-match'}?${search.toString()}`;
 }
 

@@ -4,6 +4,7 @@ import cors from "cors";
 import { handleDemo } from "./routes/demo";
 import { getLiveMatchesHandler, getLiveMatchesHealthHandler } from "./routes/matches";
 import { getMatchDetailHandler, getMatchEventsHandler } from "./routes/match-detail";
+import { getMatchLineupsHandler } from "./routes/lineups";
 import { getCountriesHandler, getCountryLeaguesHandler } from "./routes/countries";
 import { getLeaguesHandler, getLeagueDetailHandler, getLeagueStandingsHandler, getLeagueTeamsHandler } from "./routes/leagues";
 
@@ -27,6 +28,7 @@ export function createServer() {
   app.get("/api/live-matches", getLiveMatchesHandler);
   app.get("/api/matches/:matchId", getMatchDetailHandler);
   app.get("/api/matches/:matchId/events", getMatchEventsHandler);
+  app.get("/api/matches/:matchId/lineups", getMatchLineupsHandler);
   app.get("/api/live-matches/health", getLiveMatchesHealthHandler);
   // Backwards-compatible alias: same payload as /api/live-matches
   app.get("/api/matches", getLiveMatchesHandler);

@@ -1,6 +1,21 @@
 import type { RequestHandler } from "express";
 import type { LeagueSummary, LeaguesResponse, StandingsResponse } from "@shared/api";
-import { createCache, describeUpstreamFailure, fetchViaRelay, highlightlyFetch } from "../lib/highlightly-client";
+import {
+  buildFormIndex,
+  mapMatch,
+  zoneForRank,
+  type HighlightlyMatch,
+  type StandingsGroup,
+  type StandingsRow,
+} from "../../shared/sports-core";
+import {
+  createCache,
+  describeUpstreamFailure,
+  fetchFromGithubSnapshot,
+  fetchFromRelaySnapshot,
+  fetchViaRelay,
+  highlightlyFetch,
+} from "../lib/highlightly-client";
 
 const leaguesCache = createCache<LeaguesResponse>(60 * 60 * 1000); // refreshed a few times a day
 const standingsCache = createCache<StandingsResponse>(60 * 60 * 1000);
@@ -18,21 +33,28 @@ interface LeaguesPayload {
   pagination?: { totalCount?: number; offset?: number; limit?: number };
 }
 
+interface UpstreamStats {
+  games?: number;
+  wins?: number;
+  draws?: number;
+  loses?: number;
+  scoredGoals?: number;
+  receivedGoals?: number;
+}
+
+interface UpstreamStandingsRow {
+  position?: number;
+  points?: number;
+  form?: string;
+  team?: { id?: number | string; name?: string; logo?: string };
+  total?: UpstreamStats;
+  home?: UpstreamStats;
+  away?: UpstreamStats;
+}
+
 interface UpstreamStandings {
   name?: string;
-  standings?: Array<{
-    position?: number;
-    points?: number;
-    team?: { id?: number | string; name?: string; logo?: string };
-    total?: {
-      games?: number;
-      wins?: number;
-      draws?: number;
-      loses?: number;
-      scoredGoals?: number;
-      receivedGoals?: number;
-    };
-  }>;
+  standings?: UpstreamStandingsRow[];
 }
 
 interface StandingsPayload {
@@ -123,6 +145,144 @@ export const getLeagueDetailHandler: RequestHandler = async (req, res) => {
  * GET /api/leagues/:leagueId/standings?season=2026
  * Upstream: GET /football/standings?leagueId=&season=
  */
+function splitFromStats(stats?: UpstreamStats): StandingsRow["home"] {
+  if (!stats) return undefined;
+  const goalsFor = stats.scoredGoals ?? 0;
+  const goalsAgainst = stats.receivedGoals ?? 0;
+  const wins = stats.wins ?? 0;
+  const draws = stats.draws ?? 0;
+  return {
+    played: stats.games ?? 0,
+    wins,
+    draws,
+    losses: stats.loses ?? 0,
+    goalsFor,
+    goalsAgainst,
+    goalDifference: goalsFor - goalsAgainst,
+    points: wins * 3 + draws,
+  };
+}
+
+/**
+ * Recent form for a whole table. The provider does not always publish a form
+ * field, so this reads the team's recent finished matches instead. Failures
+ * are non-fatal: a table without form still renders.
+ */
+async function formForLeague(leagueId: string, season: string): Promise<Record<string, ReturnType<typeof buildFormIndex>[string]>> {
+  const attempts: Array<() => Promise<{ data?: HighlightlyMatch[] } | null>> = [
+    async () => {
+      const direct = await highlightlyFetch<{ data?: HighlightlyMatch[] }>(
+        `/football/matches?leagueId=${encodeURIComponent(leagueId)}&season=${encodeURIComponent(season)}&limit=100`,
+        { revalidateSeconds: 900 },
+      );
+      return direct.ok ? direct.data : null;
+    },
+    async () => {
+      const relay = await fetchViaRelay<{ data?: HighlightlyMatch[] }>("matches", {
+        leagueId,
+        season,
+        limit: "100",
+      });
+      return relay?.data ?? null;
+    },
+    async () =>
+      (await fetchFromRelaySnapshot<{ data?: HighlightlyMatch[] }>(`matches-league-${leagueId}`)) ?? null,
+  ];
+
+  for (const attempt of attempts) {
+    try {
+      const payload = await attempt();
+      const raw = payload?.data;
+      if (!Array.isArray(raw) || raw.length === 0) continue;
+      const matches = raw
+        .filter((m) => m && m.homeTeam && m.awayTeam && m.state)
+        .map((m) => mapMatch(m, "UTC"));
+      const index = buildFormIndex(matches, 5);
+      if (Object.keys(index).length) return index;
+    } catch {
+      /* try the next leg */
+    }
+  }
+  return {};
+}
+
+const zoneLabel = zoneForRank;
+
+/** Build the API payload from a provider standings response. */
+function buildStandingsPayload(
+  leagueId: string,
+  season: string,
+  raw: StandingsPayload,
+  formIndex: Record<string, { results: ("W" | "D" | "L")[]; string: string }>,
+  via: string,
+): StandingsResponse {
+  const groups: StandingsGroup[] = (raw.groups || []).map((group) => {
+    const rows: StandingsRow[] = (group.standings || []).map((row) => {
+      const total = row.total || {};
+      const goalsFor = total.scoredGoals ?? 0;
+      const goalsAgainst = total.receivedGoals ?? 0;
+      const played = total.games ?? 0;
+      const points = row.points ?? 0;
+      const teamName = row.team?.name || "Unknown";
+      const derived = formIndex[teamName];
+      // Prefer a provider-published form string when present.
+      const providerForm = (row.form || "")
+        .toUpperCase()
+        .split("")
+        .filter((c): c is "W" | "D" | "L" => c === "W" || c === "D" || c === "L")
+        .slice(-5);
+      const form = providerForm.length ? providerForm : derived?.results;
+      const home = splitFromStats(row.home);
+      const away = splitFromStats(row.away);
+      return {
+        rank: row.position ?? 0,
+        team: {
+          id: row.team?.id != null ? String(row.team.id) : "",
+          name: teamName,
+          logo: row.team?.logo,
+        },
+        played,
+        wins: total.wins ?? 0,
+        draws: total.draws ?? 0,
+        losses: total.loses ?? 0,
+        goalsFor,
+        goalsAgainst,
+        goalDifference: goalsFor - goalsAgainst,
+        points,
+        pointsPerGame: played > 0 ? Math.round((points / played) * 100) / 100 : 0,
+        ...(form && form.length ? { form, formString: form.join(""), formDerived: !providerForm.length } : {}),
+        ...(home ? { home } : {}),
+        ...(away ? { away } : {}),
+      };
+    });
+
+    return {
+      name: group.name || "Table",
+      rows: rows.map((row) => ({ ...row, zone: zoneLabel(row.rank, rows.length) })),
+    };
+  });
+
+  return {
+    league: {
+      id: leagueId,
+      name: raw.league?.name || "League",
+      logo: raw.league?.logo,
+      season: raw.league?.season ?? Number(season),
+    },
+    groups,
+    updatedAt: new Date().toISOString(),
+    formLength: 5,
+    via,
+  };
+}
+
+/**
+ * GET /api/leagues/:leagueId/standings?season=2026
+ *
+ * Provider table first; on failure the relay, the relay snapshot and the
+ * GitHub snapshot are tried so tables stay available on restricted networks.
+ * Every row is enriched with form, points per game and qualification zone.
+ */
 export const getLeagueStandingsHandler: RequestHandler = async (req, res) => {
   const leagueId = String(req.params.leagueId ?? "");
   const season = typeof req.query.season === "string" ? req.query.season : "";
@@ -131,62 +291,55 @@ export const getLeagueStandingsHandler: RequestHandler = async (req, res) => {
     return res.status(400).json({ error: "leagueId must be numeric", code: "BAD_REQUEST" });
   }
   if (!season) {
-    return res
-      .status(400)
-      .json({ error: "season is required for standings", code: "MISSING_SEASON" });
+    return res.status(400).json({ error: "season is required for standings", code: "MISSING_SEASON" });
   }
 
   const cacheKey = `${leagueId}|${season}`;
-  const cached = standingsCache.get(cacheKey);
-  if (cached) return res.json(cached);
-
-  const result = await highlightlyFetch<StandingsPayload>(
-    `/football/standings?leagueId=${encodeURIComponent(leagueId)}&season=${encodeURIComponent(season)}`,
-    { revalidateSeconds: 3600 },
-  );
-  if (!result.ok || !result.data) {
-    const failure = describeUpstreamFailure(result);
-    console.error(`[STANDINGS] ${failure.code}: ${result.error}`);
-    return res.status(502).json(failure);
+  if (String(req.query.refresh ?? "") !== "1") {
+    const cached = standingsCache.get(cacheKey);
+    if (cached) return res.json(cached);
   }
 
-  const groups = (result.data.groups || []).map((group) => ({
-    name: group.name || "Table",
-    rows: (group.standings || []).map((row) => {
-      const total = row.total || {};
-      const goalsFor = total.scoredGoals ?? 0;
-      const goalsAgainst = total.receivedGoals ?? 0;
-      return {
-        rank: row.position ?? 0,
-        team: {
-          id: row.team?.id != null ? String(row.team.id) : "",
-          name: row.team?.name || "Unknown",
-          logo: row.team?.logo,
-        },
-        played: total.games ?? 0,
-        wins: total.wins ?? 0,
-        draws: total.draws ?? 0,
-        losses: total.loses ?? 0,
-        goalsFor,
-        goalsAgainst,
-        goalDifference: goalsFor - goalsAgainst,
-        points: row.points ?? 0,
-      };
-    }),
-  }));
+  // Fetch the table and the form data in parallel; form is best effort.
+  const [result, formIndex] = await Promise.all([
+    highlightlyFetch<StandingsPayload>(
+      `/football/standings?leagueId=${encodeURIComponent(leagueId)}&season=${encodeURIComponent(season)}`,
+      { revalidateSeconds: 3600 },
+    ),
+    formForLeague(leagueId, season),
+  ]);
 
-  const payload: StandingsResponse = {
-    league: {
-      id: leagueId,
-      name: result.data.league?.name || "League",
-      logo: result.data.league?.logo,
-      season: result.data.league?.season ?? Number(season),
-    },
-    groups,
-    updatedAt: new Date().toISOString(),
-  };
-  standingsCache.set(cacheKey, payload);
-  return res.json(payload);
+  if (result.ok && result.data) {
+    const payload = buildStandingsPayload(leagueId, season, result.data, formIndex, "server");
+    standingsCache.set(cacheKey, payload);
+    return res.json(payload);
+  }
+
+  const failure = describeUpstreamFailure(result);
+  console.error(`[STANDINGS] ${failure.code}: ${result.error}`);
+
+  // Fallback 1: relay (same shape, already normalised by the relay function).
+  const relay = await fetchViaRelay<StandingsResponse>("standings", { leagueId, season });
+  if (relay?.data?.groups?.length) {
+    const payload = { ...relay.data, via: "relay" };
+    standingsCache.set(cacheKey, payload);
+    return res.json(payload);
+  }
+
+  // Fallback 2: snapshot mirrors, which may hold a previously fetched table.
+  for (const via of ["relay-snapshot", "github-snapshot"] as const) {
+    const snapshot =
+      via === "relay-snapshot"
+        ? await fetchFromRelaySnapshot<StandingsResponse>(`standings-${leagueId}-${season}`)
+        : await fetchFromGithubSnapshot<StandingsResponse>(`standings-${leagueId}-${season}`);
+    if (snapshot?.groups?.length) {
+      const payload = { ...snapshot, via };
+      standingsCache.set(cacheKey, payload);
+      return res.json(payload);
+    }
+  }
+
+  return res.status(502).json(failure);
 };
 
 /**

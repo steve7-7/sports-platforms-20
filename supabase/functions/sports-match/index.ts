@@ -311,6 +311,100 @@ function buildDetail(raw: RawMatch, timezone: string, via: string) {
   };
 }
 
+/* ----------------------------- lineups ----------------------------- */
+
+interface RawLineupPlayer {
+  id?: number | null;
+  name?: string;
+  number?: number | null;
+  position?: string;
+}
+
+interface RawLineupTeam {
+  id?: number;
+  name?: string;
+  logo?: string;
+  formation?: string;
+  initialLineup?: RawLineupPlayer[][];
+  substitutes?: RawLineupPlayer[];
+}
+
+const POSITIONS = ["Goalkeeper", "Defender", "Midfielder", "Forward"];
+
+function normalisePosition(raw?: string | null): string {
+  const value = (raw || "").trim().toLowerCase();
+  return POSITIONS.find((p) => p.toLowerCase() === value) || "Unknown";
+}
+
+function parseFormation(formation?: string, rows = 0): number[] {
+  const parts = (formation || "")
+    .split(/[^\d]+/)
+    .map((p) => Number.parseInt(p, 10))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  if (!parts.length) return [];
+  const outfield = parts.reduce((a, b) => a + b, 0);
+  if (outfield !== 10) return rows ? parts : [];
+  return [1, ...parts];
+}
+
+function mapLineupPlayer(raw: RawLineupPlayer, starter: boolean, line?: number, slot?: number) {
+  return {
+    id: raw.id ?? undefined,
+    name: raw.name || "Unknown player",
+    number: typeof raw.number === "number" ? raw.number : undefined,
+    position: normalisePosition(raw.position),
+    starter,
+    ...(line != null ? { line } : {}),
+    ...(slot != null ? { slot } : {}),
+  };
+}
+
+function mapTeamLineup(raw?: RawLineupTeam | null) {
+  if (!raw || (!raw.name && !raw.formation && !raw.initialLineup?.length && !raw.substitutes?.length)) return null;
+  const grid = Array.isArray(raw.initialLineup) ? raw.initialLineup : [];
+  const starters: ReturnType<typeof mapLineupPlayer>[] = [];
+  grid.forEach((row, lineIndex) => {
+    (row || []).forEach((player, slot) => {
+      if (player && (player.name || player.id != null)) starters.push(mapLineupPlayer(player, true, lineIndex, slot));
+    });
+  });
+  const bench = (raw.substitutes || [])
+    .filter((player) => player && (player.name || player.id != null))
+    .map((player) => mapLineupPlayer(player, false));
+  return {
+    teamId: raw.id != null ? String(raw.id) : undefined,
+    name: raw.name || "Unknown",
+    logo: raw.logo,
+    formation: raw.formation || "",
+    starters,
+    bench,
+    shape: parseFormation(raw.formation, grid.length),
+  };
+}
+
+function extractLineupsPayload(payload: unknown): { homeTeam?: RawLineupTeam; awayTeam?: RawLineupTeam } | null {
+  if (!payload) return null;
+  if (Array.isArray(payload)) return extractLineupsPayload(payload[0]);
+  const obj = payload as { homeTeam?: RawLineupTeam; awayTeam?: RawLineupTeam; data?: unknown };
+  if (obj.homeTeam || obj.awayTeam) return obj;
+  if (obj.data) return extractLineupsPayload(obj.data);
+  return null;
+}
+
+function buildLineupsResponse(matchId: string, payload: unknown, via: string) {
+  const body = extractLineupsPayload(payload) || {};
+  const home = mapTeamLineup(body.homeTeam);
+  const away = mapTeamLineup(body.awayTeam);
+  return {
+    matchId,
+    home,
+    away,
+    confirmed: Boolean(home?.starters.length && away?.starters.length),
+    updatedAt: new Date().toISOString(),
+    via,
+  };
+}
+
 /* ----------------------------- upstream ----------------------------- */
 
 async function callUpstream<T>(path: string): Promise<{ ok: boolean; status: number; data?: T; error?: string; ms: number }> {
@@ -354,12 +448,25 @@ Deno.serve(async (req: Request) => {
   const route = (url.searchParams.get("route") ?? url.pathname.replace(/^\/sports-match\/?/, "")).replace(/\/+$/, "");
   const matchId = (url.searchParams.get("matchId") || url.searchParams.get("id") || "").trim();
   const wantsEvents = route === "events";
+  const wantsLineups = route === "lineups";
   if (!/^\d+$/.test(matchId)) return json({ error: "matchId must be numeric", code: "BAD_REQUEST" }, 400);
 
   const timezone = safeTimezone(url.searchParams.get("timezone"));
   const date = url.searchParams.get("date") || todayInTimezone(timezone);
 
   try {
+    if (wantsLineups) {
+      const lineupsRes = await callUpstream<unknown>(`/football/lineups/${matchId}`);
+      if (lineupsRes.ok && lineupsRes.data) {
+        const payload = extractLineupsPayload(lineupsRes.data);
+        if (payload) return json(buildLineupsResponse(matchId, payload, "relay"));
+      }
+      return json({
+        error: `Lineups for match ${matchId} are not published yet`,
+        code: "LINEUPS_UNAVAILABLE",
+      }, 502);
+    }
+
     let feedEvents: RawEvent[] = [];
     if (wantsEvents) {
       const eventsRes = await callUpstream<unknown>(`/football/events/${matchId}`);

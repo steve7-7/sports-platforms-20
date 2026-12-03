@@ -361,6 +361,100 @@ function extractEvents(payload: unknown): RawEvent[] {
   return [];
 }
 
+/* ----------------------------- lineups ----------------------------- */
+
+interface RawLineupPlayer {
+  id?: number | null;
+  name?: string;
+  number?: number | null;
+  position?: string;
+}
+
+interface RawLineupTeam {
+  id?: number;
+  name?: string;
+  logo?: string;
+  formation?: string;
+  initialLineup?: RawLineupPlayer[][];
+  substitutes?: RawLineupPlayer[];
+}
+
+const LINEUP_POSITIONS = ["Goalkeeper", "Defender", "Midfielder", "Forward"];
+
+function normaliseLineupPosition(raw?: string | null): string {
+  const value = (raw || "").trim().toLowerCase();
+  return LINEUP_POSITIONS.find((p) => p.toLowerCase() === value) || "Unknown";
+}
+
+function parseLineupFormation(formation?: string, rows = 0): number[] {
+  const parts = (formation || "")
+    .split(/[^\d]+/)
+    .map((p) => Number.parseInt(p, 10))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  if (!parts.length) return [];
+  const outfield = parts.reduce((a, b) => a + b, 0);
+  if (outfield !== 10) return rows ? parts : [];
+  return [1, ...parts];
+}
+
+function mapLineupPlayer(raw: RawLineupPlayer, starter: boolean, line?: number, slot?: number) {
+  return {
+    id: raw.id ?? undefined,
+    name: raw.name || "Unknown player",
+    number: typeof raw.number === "number" ? raw.number : undefined,
+    position: normaliseLineupPosition(raw.position),
+    starter,
+    ...(line != null ? { line } : {}),
+    ...(slot != null ? { slot } : {}),
+  };
+}
+
+function mapTeamLineup(raw?: RawLineupTeam | null) {
+  if (!raw || (!raw.name && !raw.formation && !raw.initialLineup?.length && !raw.substitutes?.length)) return null;
+  const grid = Array.isArray(raw.initialLineup) ? raw.initialLineup : [];
+  const starters: ReturnType<typeof mapLineupPlayer>[] = [];
+  grid.forEach((row, lineIndex) => {
+    (row || []).forEach((player, slot) => {
+      if (player && (player.name || player.id != null)) starters.push(mapLineupPlayer(player, true, lineIndex, slot));
+    });
+  });
+  const bench = (raw.substitutes || [])
+    .filter((player) => player && (player.name || player.id != null))
+    .map((player) => mapLineupPlayer(player, false));
+  return {
+    teamId: raw.id != null ? String(raw.id) : undefined,
+    name: raw.name || "Unknown",
+    logo: raw.logo,
+    formation: raw.formation || "",
+    starters,
+    bench,
+    shape: parseLineupFormation(raw.formation, grid.length),
+  };
+}
+
+function extractLineupsPayload(payload: unknown): { homeTeam?: RawLineupTeam; awayTeam?: RawLineupTeam } | null {
+  if (!payload) return null;
+  if (Array.isArray(payload)) return extractLineupsPayload(payload[0]);
+  const obj = payload as { homeTeam?: RawLineupTeam; awayTeam?: RawLineupTeam; data?: unknown };
+  if (obj.homeTeam || obj.awayTeam) return obj;
+  if (obj.data) return extractLineupsPayload(obj.data);
+  return null;
+}
+
+function buildLineupsResponse(matchId: string, payload: unknown, via: string) {
+  const body = extractLineupsPayload(payload) || {};
+  const home = mapTeamLineup(body.homeTeam);
+  const away = mapTeamLineup(body.awayTeam);
+  return {
+    matchId,
+    home,
+    away,
+    confirmed: Boolean(home?.starters.length && away?.starters.length),
+    updatedAt: new Date().toISOString(),
+    via,
+  };
+}
+
 /* ----------------------------- handler ----------------------------- */
 
 async function callUpstream<T>(path: string): Promise<{ ok: boolean; status: number; data?: T; error?: string; ms: number }> {
@@ -512,6 +606,112 @@ async function serveRelay(req: Request): Promise<Response> {
         return json({ matchId, events: orphan.events, summary: orphan.summary, updatedAt: orphan.updatedAt, via: orphan.via });
       }
       return json({ error: `Event feed for match ${matchId} unavailable`, code: "EVENTS_UNAVAILABLE" }, 502);
+    }
+
+    if (route === "standings") {
+      const leagueId = url.searchParams.get("leagueId") || url.searchParams.get("id") || "";
+      const season = url.searchParams.get("season") || "";
+      if (!/^\d+$/.test(leagueId)) return json({ error: "leagueId must be numeric", code: "BAD_REQUEST" }, 400);
+      if (!/^\d{4}$/.test(season)) return json({ error: "season is required (e.g. 2026)", code: "BAD_REQUEST" }, 400);
+
+      const result = await callUpstream<{
+        groups?: Array<{
+          name?: string;
+          standings?: Array<{
+            position?: number;
+            points?: number;
+            form?: string;
+            team?: { id?: number | string; name?: string; logo?: string };
+            total?: { games?: number; wins?: number; draws?: number; loses?: number; scoredGoals?: number; receivedGoals?: number };
+            home?: { games?: number; wins?: number; draws?: number; loses?: number; scoredGoals?: number; receivedGoals?: number };
+            away?: { games?: number; wins?: number; draws?: number; loses?: number; scoredGoals?: number; receivedGoals?: number };
+          }>;
+        }>;
+        league?: { id?: number; name?: string; logo?: string; season?: number };
+      }>(`/football/standings?leagueId=${encodeURIComponent(leagueId)}&season=${encodeURIComponent(season)}`);
+      if (!result.ok) return json(failurePayload(result.status, result.error || ""), result.status === 429 ? 429 : 502);
+
+      const split = (stats?: { games?: number; wins?: number; draws?: number; loses?: number; scoredGoals?: number; receivedGoals?: number }) => {
+        if (!stats) return undefined;
+        const goalsFor = stats.scoredGoals ?? 0;
+        const goalsAgainst = stats.receivedGoals ?? 0;
+        const wins = stats.wins ?? 0;
+        const draws = stats.draws ?? 0;
+        return {
+          played: stats.games ?? 0,
+          wins,
+          draws,
+          losses: stats.loses ?? 0,
+          goalsFor,
+          goalsAgainst,
+          goalDifference: goalsFor - goalsAgainst,
+          points: wins * 3 + draws,
+        };
+      };
+
+      const groups = (result.data?.groups || []).map((group) => {
+        const rows = (group.standings || []).map((row) => {
+          const total = row.total || {};
+          const goalsFor = total.scoredGoals ?? 0;
+          const goalsAgainst = total.receivedGoals ?? 0;
+          const played = total.games ?? 0;
+          const points = row.points ?? 0;
+          const providerForm = (row.form || "")
+            .toUpperCase()
+            .split("")
+            .filter((c) => c === "W" || c === "D" || c === "L")
+            .slice(-5);
+          const home = split(row.home);
+          const away = split(row.away);
+          return {
+            rank: row.position ?? 0,
+            team: {
+              id: row.team?.id != null ? String(row.team.id) : "",
+              name: row.team?.name || "Unknown",
+              logo: row.team?.logo,
+            },
+            played,
+            wins: total.wins ?? 0,
+            draws: total.draws ?? 0,
+            losses: total.loses ?? 0,
+            goalsFor,
+            goalsAgainst,
+            goalDifference: goalsFor - goalsAgainst,
+            points,
+            pointsPerGame: played > 0 ? Math.round((points / played) * 100) / 100 : 0,
+            ...(providerForm.length ? { form: providerForm, formString: providerForm.join("") } : {}),
+            ...(home ? { home } : {}),
+            ...(away ? { away } : {}),
+          };
+        });
+        return { name: group.name || "Table", rows };
+      });
+
+      return json({
+        league: {
+          id: leagueId,
+          name: result.data?.league?.name || "League",
+          logo: result.data?.league?.logo,
+          season: result.data?.league?.season ?? Number(season),
+        },
+        groups,
+        updatedAt: new Date().toISOString(),
+        formLength: 5,
+        via: "relay",
+      });
+    }
+
+    if (route === "lineups") {
+      const matchId = url.searchParams.get("matchId") || url.searchParams.get("id") || "";
+      if (!/^\d+$/.test(matchId)) return json({ error: "matchId must be numeric", code: "BAD_REQUEST" }, 400);
+      const res = await callUpstream<unknown>(`/football/lineups/${matchId}`);
+      if (!res.ok || !res.data) {
+        return json({
+          error: `Lineups for match ${matchId} are not published yet`,
+          code: "LINEUPS_UNAVAILABLE",
+        }, 502);
+      }
+      return json(buildLineupsResponse(matchId, res.data, "relay"));
     }
 
     if (route === "leagues") {

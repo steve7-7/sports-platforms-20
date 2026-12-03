@@ -2,7 +2,9 @@ import { useParams, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ArrowLeft, Radio, WifiOff } from "lucide-react";
 import MatchTimeline from "@/components/MatchTimeline";
+import LineupsPanel from "@/components/LineupsPanel";
 import { useMatchEvents } from "@/hooks/useMatchEvents";
+import { useLineups } from "@/hooks/useLineups";
 
 function TeamBadge({
   logo,
@@ -94,6 +96,14 @@ export default function MatchDetail() {
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     refreshInterval: 30000,
   });
+
+  const {
+    lineups,
+    loading: lineupsLoading,
+    error: lineupsError,
+    source: lineupsSource,
+    refetch: refetchLineups,
+  } = useLineups(id);
 
   if (!id) {
     return (
@@ -189,7 +199,16 @@ export default function MatchDetail() {
       {/* Main Content */}
       <div className="max-w-6xl mx-auto px-4 py-8">
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          <div className="lg:col-span-2">
+          <div className="lg:col-span-2 space-y-8">
+            <LineupsPanel
+              lineups={lineups}
+              loading={lineupsLoading}
+              error={lineupsError}
+              events={events}
+              source={lineupsSource}
+              onRefresh={refetchLineups}
+            />
+
             <MatchTimeline
               events={events}
               summary={summary}

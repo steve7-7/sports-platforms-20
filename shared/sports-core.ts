@@ -83,6 +83,17 @@ export interface LeaguesResponse {
   offset: number;
 }
 
+export interface StandingsSplit {
+  played: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  goalDifference: number;
+  points: number;
+}
+
 export interface StandingsRow {
   rank: number;
   team: { id: string; name: string; logo?: string };
@@ -94,6 +105,20 @@ export interface StandingsRow {
   goalsAgainst: number;
   goalDifference: number;
   points: number;
+  /** Points per game, for a quick strength read. */
+  pointsPerGame?: number;
+  /** Recent results, oldest first, e.g. ["W","W","D","L","W"]. */
+  form?: FormResult[];
+  /** Compact badge form, e.g. "WWDLL". */
+  formString?: string;
+  /** Qualification / relegation band inferred from the rank. */
+  zone?: "champions" | "europa" | "conference" | "relegation" | null;
+  /** Home-only record, when the provider publishes it. */
+  home?: StandingsSplit;
+  /** Away-only record, when the provider publishes it. */
+  away?: StandingsSplit;
+  /** True when form came from live results rather than a provider field. */
+  formDerived?: boolean;
 }
 
 export interface StandingsGroup {
@@ -105,6 +130,10 @@ export interface StandingsResponse {
   league: { id: string; name: string; logo?: string; season?: number };
   groups: StandingsGroup[];
   updatedAt: string;
+  /** How many recent matches each row's form covers. */
+  formLength?: number;
+  /** Which leg supplied the table: server | relay | snapshot. */
+  via?: string;
 }
 
 export interface SportsApiHealth {
@@ -730,4 +759,302 @@ export function extractEvents(payload: unknown): HighlightlyEvent[] {
   if (Array.isArray(obj.events)) return obj.events as HighlightlyEvent[];
   if (obj.data) return extractEvents(obj.data);
   return [];
+}
+
+/* ------------------------------------------------------------------ */
+/* Lineups                                                             */
+/* ------------------------------------------------------------------ */
+
+export type PlayerPosition = "Goalkeeper" | "Defender" | "Midfielder" | "Forward" | "Unknown";
+
+export interface LineupPlayer {
+  id?: number;
+  name: string;
+  /** Shirt number, when the provider supplies one. */
+  number?: number;
+  position: PlayerPosition;
+  /** True for the starting XI, false for the bench. */
+  starter: boolean;
+  /** Row index within the formation grid (0 = goalkeeper). */
+  line?: number;
+  /** Column index within that row, used to lay players out on a pitch. */
+  slot?: number;
+}
+
+export interface TeamLineup {
+  teamId?: string;
+  name: string;
+  logo?: string;
+  /** e.g. "4-2-3-1"; empty when the provider has not published one yet. */
+  formation: string;
+  starters: LineupPlayer[];
+  bench: LineupPlayer[];
+  /** Formation rows as counts, e.g. [1, 4, 2, 3, 1]; empty when unknown. */
+  shape: number[];
+}
+
+export interface LineupsResponse {
+  matchId: string;
+  home: TeamLineup | null;
+  away: TeamLineup | null;
+  /** True when both sides have a confirmed XI. */
+  confirmed: boolean;
+  updatedAt: string;
+  /** Which leg supplied the data: server | relay | snapshot. */
+  via: string;
+}
+
+/** Provider shape: `/football/lineups/{matchId}`. */
+export interface HighlightlyLineupPlayer {
+  id?: number | null;
+  name?: string;
+  number?: number | null;
+  position?: string;
+}
+
+export interface HighlightlyLineupTeam {
+  id?: number;
+  name?: string;
+  logo?: string;
+  formation?: string;
+  initialLineup?: HighlightlyLineupPlayer[][];
+  substitutes?: HighlightlyLineupPlayer[];
+}
+
+export interface HighlightlyLineupsPayload {
+  homeTeam?: HighlightlyLineupTeam;
+  awayTeam?: HighlightlyLineupTeam;
+}
+
+const POSITIONS: PlayerPosition[] = ["Goalkeeper", "Defender", "Midfielder", "Forward"];
+
+export function normalisePosition(raw?: string | null): PlayerPosition {
+  const value = (raw || "").trim().toLowerCase();
+  const match = POSITIONS.find((p) => p.toLowerCase() === value);
+  return match || "Unknown";
+}
+
+/** Parse "4-2-3-1" into row counts, validating against the player grid. */
+export function parseFormation(formation?: string, rows = 0): number[] {
+  const parts = (formation || "")
+    .split(/[^\d]+/)
+    .map((p) => Number.parseInt(p, 10))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  if (!parts.length) return [];
+  const outfield = parts.reduce((a, b) => a + b, 0);
+  // 10 outfield players plus the keeper is a full XI.
+  if (outfield !== 10) return rows ? parts : [];
+  return [1, ...parts];
+}
+
+function mapLineupPlayer(
+  raw: HighlightlyLineupPlayer,
+  starter: boolean,
+  line?: number,
+  slot?: number,
+): LineupPlayer {
+  return {
+    id: raw.id ?? undefined,
+    name: raw.name || "Unknown player",
+    number: typeof raw.number === "number" ? raw.number : undefined,
+    position: normalisePosition(raw.position),
+    starter,
+    ...(line != null ? { line } : {}),
+    ...(slot != null ? { slot } : {}),
+  };
+}
+
+export function mapTeamLineup(raw?: HighlightlyLineupTeam | null): TeamLineup | null {
+  if (!raw || (!raw.name && !raw.formation && !raw.initialLineup?.length && !raw.substitutes?.length)) {
+    return null;
+  }
+
+  const grid = Array.isArray(raw.initialLineup) ? raw.initialLineup : [];
+  const starters: LineupPlayer[] = [];
+  grid.forEach((row, lineIndex) => {
+    (row || []).forEach((player, slot) => {
+      if (player && (player.name || player.id != null)) {
+        starters.push(mapLineupPlayer(player, true, lineIndex, slot));
+      }
+    });
+  });
+
+  const bench = (raw.substitutes || [])
+    .filter((player) => player && (player.name || player.id != null))
+    .map((player) => mapLineupPlayer(player, false));
+
+  return {
+    teamId: raw.id != null ? String(raw.id) : undefined,
+    name: raw.name || "Unknown",
+    logo: raw.logo,
+    formation: raw.formation || "",
+    starters,
+    bench,
+    shape: parseFormation(raw.formation, grid.length),
+  };
+}
+
+/** Group a team's starters into formation rows for a pitch layout. */
+export function lineupRows(lineup: TeamLineup | null): LineupPlayer[][] {
+  if (!lineup || !lineup.starters.length) return [];
+  const rows: LineupPlayer[][] = [];
+  const hasGrid = lineup.starters.some((p) => p.line != null);
+  if (hasGrid) {
+    for (const player of lineup.starters) {
+      const index = player.line ?? 0;
+      (rows[index] ||= []).push(player);
+    }
+    return rows.filter((row) => row.length > 0);
+  }
+  // No grid: fall back to the formation string, then to position groups.
+  const shape = lineup.shape.length ? lineup.shape : [1, 4, 4, 2];
+  let cursor = 0;
+  for (const count of shape) {
+    const row = lineup.starters.slice(cursor, cursor + count);
+    if (row.length) rows.push(row);
+    cursor += count;
+  }
+  if (cursor < lineup.starters.length) rows.push(lineup.starters.slice(cursor));
+  return rows;
+}
+
+export function buildLineupsResponse(
+  matchId: string,
+  payload: unknown,
+  { via = "server" }: { via?: string } = {},
+): LineupsResponse {
+  const source = (payload || {}) as HighlightlyLineupsPayload & { data?: HighlightlyLineupsPayload };
+  const body = source.homeTeam || source.awayTeam ? source : source.data || {};
+  const home = mapTeamLineup(body.homeTeam);
+  const away = mapTeamLineup(body.awayTeam);
+  return {
+    matchId,
+    home,
+    away,
+    confirmed: Boolean(home?.starters.length && away?.starters.length),
+    updatedAt: new Date().toISOString(),
+    via,
+  };
+}
+
+/** Pull the raw lineups payload out of `{ data: ... }` wrappers and arrays. */
+export function extractLineupsPayload(payload: unknown): HighlightlyLineupsPayload | null {
+  if (!payload) return null;
+  if (Array.isArray(payload)) return extractLineupsPayload(payload[0]);
+  const obj = payload as HighlightlyLineupsPayload & { data?: unknown };
+  if (obj.homeTeam || obj.awayTeam) return obj as HighlightlyLineupsPayload;
+  if (obj.data) return extractLineupsPayload(obj.data);
+  return null;
+}
+
+/** Bench grouped by role, in pitch order (keepers first). */
+export function benchByPosition(lineup: TeamLineup | null): { position: PlayerPosition; players: LineupPlayer[] }[] {
+  if (!lineup || !lineup.bench.length) return [];
+  const order: PlayerPosition[] = ["Goalkeeper", "Defender", "Midfielder", "Forward", "Unknown"];
+  return order
+    .map((position) => ({
+      position,
+      players: lineup.bench.filter((p) => p.position === position),
+    }))
+    .filter((group) => group.players.length > 0);
+}
+
+/* ------------------------------------------------------------------ */
+/* Form (derived from recent results)                                  */
+/* ------------------------------------------------------------------ */
+
+export type FormResult = "W" | "D" | "L";
+
+export interface TeamForm {
+  /** Oldest first, newest last — the order league tables normally show. */
+  results: FormResult[];
+  /** e.g. "WWDLW" for a compact badge. */
+  string: string;
+  wins: number;
+  draws: number;
+  losses: number;
+  /** Points from these matches (3/1/0), handy for "last 5" tables. */
+  points: number;
+}
+
+/**
+ * Derive a team's recent form from its finished matches. `matches` may be in
+ * any order; each entry needs the home/away names and final score.
+ */
+export function deriveForm(teamName: string, matches: LiveMatch[], limit = 5): TeamForm {
+  const finished = matches
+    .filter((m) => m.status === "finished")
+    .filter((m) => m.homeTeam === teamName || m.awayTeam === teamName)
+    .sort((a, b) => {
+      const at = a.kickoff ? new Date(a.kickoff).getTime() : NaN;
+      const bt = b.kickoff ? new Date(b.kickoff).getTime() : NaN;
+      // Matches without a kick-off time sort first so they never mask a recent
+      // result; otherwise oldest -> newest, which is how form is displayed.
+      if (Number.isNaN(at) && Number.isNaN(bt)) return 0;
+      if (Number.isNaN(at)) return -1;
+      if (Number.isNaN(bt)) return 1;
+      return at - bt;
+    })
+    .slice(-limit);
+
+  const results = finished.map<FormResult>((m) => {
+    const home = m.homeTeam === teamName;
+    const own = home ? m.homeScore : m.awayScore;
+    const other = home ? m.awayScore : m.homeScore;
+    if (own > other) return "W";
+    if (own < other) return "L";
+    return "D";
+  });
+
+  const wins = results.filter((r) => r === "W").length;
+  const draws = results.filter((r) => r === "D").length;
+  const losses = results.filter((r) => r === "L").length;
+
+  return {
+    results,
+    string: results.join(""),
+    wins,
+    draws,
+    losses,
+    points: wins * 3 + draws,
+  };
+}
+
+/**
+ * Build a name -> form lookup for every team appearing in a set of matches,
+ * so a whole standings table can be annotated in one pass.
+ */
+export function buildFormIndex(matches: LiveMatch[], limit = 5): Record<string, TeamForm> {
+  const names = new Set<string>();
+  for (const m of matches) {
+    if (m.status !== "finished") continue;
+    if (m.homeTeam) names.add(m.homeTeam);
+    if (m.awayTeam) names.add(m.awayTeam);
+  }
+  const index: Record<string, TeamForm> = {};
+  for (const name of names) {
+    const form = deriveForm(name, matches, limit);
+    if (form.results.length) index[name] = form;
+  }
+  return index;
+}
+
+/**
+ * Qualification zones, inferred from the table size. Provider data does not
+ * label these, so this uses the common European convention: top 4 (or the top
+ * 2 in small tables) qualify for continental competition, the last 3 go down.
+ */
+export function zoneForRank(rank: number, totalRows: number): "champions" | "europa" | "conference" | "relegation" | null {
+  if (totalRows < 4) return null;
+  const fromBottom = totalRows - rank + 1;
+  if (totalRows <= 6) {
+    if (rank === 1) return "champions";
+    if (rank >= totalRows) return "relegation";
+    return null;
+  }
+  if (rank <= 4) return "champions";
+  if (rank === 5) return "europa";
+  if (rank === 6) return "conference";
+  if (fromBottom <= 3) return "relegation";
+  return null;
 }
