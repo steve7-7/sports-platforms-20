@@ -225,17 +225,75 @@ export async function fetchFromGithubSnapshot<T>(name = "live-matches"): Promise
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
   try {
-    const res = await fetch(`${GITHUB_RAW_BASE}/${name}.json`, {
-      headers: { "cache-control": "no-cache", accept: "application/json" },
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as SnapshotEnvelope<T> | T;
+    // Raw hosts are blocked in some networks while api.github.com is allowed,
+    // so try the Contents API first (base64, works with or without a token),
+    // then fall back to a plain raw/static URL.
+    let data: SnapshotEnvelope<T> | T | null = null;
+    const apiRes = await fetch(
+      `https://api.github.com/repos/${GITHUB_REPO}/contents/${name}.json?ref=${GITHUB_BRANCH}`,
+      {
+        headers: {
+          accept: "application/vnd.github+json",
+          "cache-control": "no-cache",
+          ...(process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
+        },
+        signal: controller.signal,
+      },
+    );
+    if (apiRes.ok) {
+      const meta = (await apiRes.json()) as { content?: string; encoding?: string };
+      if (meta.content) {
+        const text = Buffer.from(meta.content, (meta.encoding as BufferEncoding) || "base64").toString("utf8");
+        data = JSON.parse(text) as SnapshotEnvelope<T> | T;
+      }
+    }
+
+    if (!data) {
+      const res = await fetch(`${GITHUB_RAW_BASE}/${name}.json`, {
+        headers: { "cache-control": "no-cache", accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      data = (await res.json()) as SnapshotEnvelope<T> | T;
+    }
     if (data && typeof data === "object" && "payload" in (data as object)) {
       const envelope = data as SnapshotEnvelope<T>;
       const age = Date.now() - new Date(envelope.updatedAt).getTime();
       if (Number.isFinite(age) && age > SNAPSHOT_MAX_AGE_MS) return null;
       return envelope.payload;
+    }
+    return data as T;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const SUPABASE_SNAPSHOT_BASE = (
+  process.env.SUPABASE_SNAPSHOT_URL ||
+  (process.env.SUPABASE_RELAY_URL || process.env.VITE_SUPABASE_URL
+    ? `${(process.env.SUPABASE_RELAY_URL || process.env.VITE_SUPABASE_URL || "").replace(/\/+$/, "")}/storage/v1/object/public/sports-snapshots`
+    : "")
+).replace(/\/+$/, "");
+
+/**
+ * Read the relay's public storage snapshot. Works through TLS-inspecting
+ * proxies and needs no credentials, unlike the Edge Function endpoint.
+ */
+export async function fetchFromRelaySnapshot<T>(name = "live-matches"): Promise<T | null> {
+  if (!SUPABASE_SNAPSHOT_BASE) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const res = await fetch(`${SUPABASE_SNAPSHOT_BASE}/${name}.json`, {
+      headers: { "cache-control": "no-cache", accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { payload?: T } | T;
+    if (data && typeof data === "object" && "payload" in (data as object)) {
+      return (data as { payload: T }).payload;
     }
     return data as T;
   } catch {

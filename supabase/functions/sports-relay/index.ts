@@ -305,6 +305,49 @@ function supabaseAdmin() {
   return { url, key, enabled: Boolean(url && key) };
 }
 
+/**
+ * Publish the snapshot to the GitHub mirror branch as well, so networks that
+ * can only reach GitHub still get fresh live events. Best effort: failures are
+ * ignored (no GITHUB_MIRROR_TOKEN = skipped).
+ */
+async function mirrorToGithub(name: string, payload: unknown): Promise<void> {
+  const token = Deno.env.get("GITHUB_MIRROR_TOKEN");
+  const repo = Deno.env.get("GITHUB_MIRROR_REPO") ?? "steve7-7/sports-platforms-20";
+  const branch = Deno.env.get("GITHUB_MIRROR_BRANCH") ?? "sports-snapshots";
+  if (!token) return;
+  const api = `https://api.github.com/repos/${repo}/contents/${name}.json`;
+  const headers = {
+    authorization: `Bearer ${token}`,
+    accept: "application/vnd.github+json",
+    "content-type": "application/json",
+  };
+  try {
+    let sha: string | undefined;
+    const existing = await fetch(`${api}?ref=${branch}`, { headers });
+    if (existing.ok) {
+      const meta = (await existing.json()) as { sha?: string };
+      sha = meta.sha;
+    }
+    const envelope = { updatedAt: new Date().toISOString(), via: "relay", payload };
+    const bytes = new TextEncoder().encode(JSON.stringify(envelope));
+    let binary = "";
+    for (const b of bytes) binary += String.fromCharCode(b);
+    const content = btoa(binary);
+    (await fetch(api, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        message: `snapshot: ${name} ${new Date().toISOString()}`,
+        content,
+        branch,
+        ...(sha ? { sha } : {}),
+      }),
+    })).ok;
+  } catch (err) {
+    console.warn("github mirror failed", (err as Error)?.message);
+  }
+}
+
 async function mirrorSnapshot(name: string, payload: unknown, stamp?: string): Promise<void> {
   const { url, key, enabled } = supabaseAdmin();
   if (!enabled) return;
@@ -384,13 +427,19 @@ Deno.serve(async (req: Request) => {
         const body = await res.clone().json() as { matches?: unknown[] };
         if (Array.isArray(body?.matches) && body.matches.length > 0) {
           const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 16);
-          await mirrorSnapshot("live-matches", body, stamp);
+          await Promise.allSettled([
+            mirrorSnapshot("live-matches", body, stamp),
+            mirrorToGithub("live-matches", body),
+          ]);
         }
       }
       if (route === "leagues" && contentType.includes("json")) {
         const body = await res.clone().json() as { leagues?: unknown[] };
         if (Array.isArray(body?.leagues) && body.leagues.length > 0) {
-          await mirrorSnapshot("leagues", body);
+          await Promise.allSettled([
+            mirrorSnapshot("leagues", body),
+            mirrorToGithub("leagues", body),
+          ]);
         }
       }
     } catch (err) {

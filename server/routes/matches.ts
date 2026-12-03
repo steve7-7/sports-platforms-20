@@ -10,6 +10,7 @@ import {
   createCache,
   describeUpstreamFailure,
   fetchFromGithubSnapshot,
+  fetchFromRelaySnapshot,
   fetchViaRelay,
   highlightlyFetch,
   publishToGithubSnapshot,
@@ -76,7 +77,14 @@ export const getLiveMatchesHandler: RequestHandler = async (req, res) => {
       return res.json({ ...relay.data, cached: false, source_: "relay", serverError: failure.error });
     }
 
-    // Fallback 2: GitHub-hosted snapshot (works where only GitHub is allowed).
+    // Fallback 2: the relay's public storage snapshot (fresh, no credentials).
+    const relaySnapshot = await fetchFromRelaySnapshot<LiveMatchesResponse>("live-matches");
+    if (relaySnapshot?.matches) {
+      console.log(`[LIVE MATCHES] served via relay snapshot (${relaySnapshot.count} matches, ${relaySnapshot.liveCount} live)`);
+      return res.json({ ...relaySnapshot, cached: true, source_: "snapshot", serverError: failure.error });
+    }
+
+    // Fallback 3: GitHub-hosted snapshot (works where only GitHub is allowed).
     const snapshot = await fetchFromGithubSnapshot<LiveMatchesResponse>("live-matches");
     if (snapshot) {
       console.log(`[LIVE MATCHES] served via github snapshot (${snapshot.count} matches)`);
@@ -146,6 +154,34 @@ export const getLiveMatchesHealthHandler: RequestHandler = async (req, res) => {
       return res.json({
         ...relay.data,
         via: "relay",
+        directError: failure.error,
+        directCode: failure.code,
+      });
+    }
+
+    // Then the snapshot mirrors, which need no sports-network access.
+    const snapshot =
+      (await fetchFromRelaySnapshot<LiveMatchesResponse>("live-matches")) ||
+      (await fetchFromGithubSnapshot<LiveMatchesResponse>("live-matches"));
+    if (snapshot) {
+      const liveStates: Record<string, number> = {};
+      for (const m of snapshot.matches || []) {
+        liveStates[m.state] = (liveStates[m.state] || 0) + 1;
+      }
+      return res.json({
+        ok: true,
+        apiKeyConfigured,
+        upstreamStatus: null,
+        upstreamReachable: false,
+        responseMs: null,
+        checkedAt: new Date().toISOString(),
+        date: snapshot.date || date,
+        via: "snapshot",
+        matchesToday: snapshot.count ?? snapshot.matches?.length ?? 0,
+        liveMatches: snapshot.liveCount ?? 0,
+        liveStates,
+        error: `Live data served from the GitHub snapshot mirror (${failure.error})`,
+        hint: "Direct and relay paths are blocked from this host; matches come from the last mirrored snapshot and can be up to a few hours old.",
         directError: failure.error,
         directCode: failure.code,
       });

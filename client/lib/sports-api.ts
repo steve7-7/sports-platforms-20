@@ -95,6 +95,43 @@ async function fetchJson(
   }
 }
 
+
+/**
+ * Read a mirrored snapshot. Tries the GitHub Contents API first (some networks
+ * allow api.github.com but block raw.githubusercontent.com), then a plain
+ * static base URL. Returns the inner payload or null.
+ */
+async function readSnapshotFile(
+  staticBase: string | undefined,
+  repo: string | undefined,
+  branch: string | undefined,
+  name: string,
+): Promise<any | null> {
+  if (repo) {
+    const ref = branch || 'sports-snapshots';
+    const api = await fetchJson(
+      `https://api.github.com/repos/${repo}/contents/${name}.json?ref=${ref}`,
+      10000,
+      { accept: 'application/vnd.github+json' },
+    );
+    if (api.ok && api.data?.content) {
+      try {
+        const text = atob(String(api.data.content).replace(/\n/g, ''));
+        const parsed = JSON.parse(text);
+        return parsed.payload ?? parsed;
+      } catch {
+        /* fall through to static URL */
+      }
+    }
+  }
+  if (staticBase) {
+    const base = staticBase.replace(/\/+$/, '');
+    const res = await fetchJson(`${base}/${name}.json`, 10000);
+    if (res.ok && res.data) return res.data.payload ?? res.data;
+  }
+  return null;
+}
+
 function relayHeaders(): Record<string, string> {
   const anon = env.VITE_SUPABASE_ANON_KEY;
   return anon ? { apikey: anon, authorization: `Bearer ${anon}` } : {};
@@ -158,11 +195,19 @@ export async function fetchLiveMatches(params: {
 
   // Leg 1: the app's own API.
   const server = await fetchJson(`/api/live-matches?${query}`, SERVER_TIMEOUT_MS);
-  if (server.ok) {
-    const payload = normaliseLivePayload(server.data, { date: date || todayUtc(), timezone });
-    return { ...payload, source_: 'server' };
+  const serverPayload = server.ok
+    ? normaliseLivePayload(server.data, { date: date || todayUtc(), timezone })
+    : null;
+  // A snapshot-backed response is stale by design; keep it as a fallback but
+  // still try the relay for fresher data first.
+  const serverDegraded = Boolean((server.data as { source_?: string } | undefined)?.source_ === 'snapshot');
+  if (serverPayload && !serverDegraded) {
+    return { ...serverPayload, source_: 'server' };
   }
-  const serverError = server.data?.error || server.error || 'Server could not reach the sports API';
+  const serverError =
+    server.data?.error ||
+    server.error ||
+    (serverDegraded ? 'Server is serving a cached snapshot' : 'Server could not reach the sports API');
 
   // Leg 2: the Supabase relay, called straight from the browser.
   const relay = relayUrl('live-matches', { timezone, ...(date ? { date } : {}) });
@@ -177,14 +222,19 @@ export async function fetchLiveMatches(params: {
   }
 
   // Leg 3: GitHub-hosted snapshot — the last option in firewalled networks.
-  if (env.VITE_SNAPSHOT_BASE) {
-    const base = env.VITE_SNAPSHOT_BASE.replace(/\/+$/, '');
-    const snap = await fetchJson(`${base}/live-matches.json`, SERVER_TIMEOUT_MS);
-    if (snap.ok) {
-      const envelope = snap.data?.payload ?? snap.data;
-      const payload = normaliseLivePayload(envelope, { date: date || todayUtc(), timezone });
+  const snapshot = await readSnapshotFile(env.VITE_SNAPSHOT_BASE, env.VITE_SNAPSHOT_REPO, env.VITE_SNAPSHOT_BRANCH, 'live-matches');
+  if (snapshot) {
+    try {
+      const payload = normaliseLivePayload(snapshot, { date: date || todayUtc(), timezone });
       return { ...payload, cached: true, source_: 'snapshot', serverError };
+    } catch {
+      /* fall through */
     }
+  }
+
+  // Nothing fresher worked: fall back to the snapshot the server already had.
+  if (serverPayload) {
+    return { ...serverPayload, source_: 'snapshot', serverError };
   }
 
   throw new Error(
@@ -224,20 +274,17 @@ export async function fetchLeagues(params: { limit?: number; offset?: number } =
     }
   }
 
-  if (env.VITE_SNAPSHOT_BASE) {
-    const base = env.VITE_SNAPSHOT_BASE.replace(/\/+$/, '');
-    const snap = await fetchJson(`${base}/leagues.json`, SERVER_TIMEOUT_MS);
-    if (snap.ok) {
-      const data = (snap.data?.payload ?? snap.data) as LeaguesResponse;
-      if (Array.isArray(data?.leagues)) {
-        return {
-          leagues: data.leagues,
-          total: data.total ?? data.leagues.length,
-          count: data.count ?? data.leagues.length,
-          limit,
-          offset,
-        };
-      }
+  const snapshot = await readSnapshotFile(env.VITE_SNAPSHOT_BASE, env.VITE_SNAPSHOT_REPO, env.VITE_SNAPSHOT_BRANCH, 'leagues');
+  if (snapshot) {
+    const data = snapshot as LeaguesResponse;
+    if (Array.isArray(data?.leagues)) {
+      return {
+        leagues: data.leagues,
+        total: data.total ?? data.leagues.length,
+        count: data.count ?? data.leagues.length,
+        limit,
+        offset,
+      };
     }
   }
 
