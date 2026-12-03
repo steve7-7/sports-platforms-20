@@ -6,8 +6,16 @@ import { createServer } from "./server";
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
   server: {
-    host: "::",
+    host: "0.0.0.0",
     port: 8080,
+    strictPort: true,
+    // Allow preview hosts (sandbox proxies, e2b, tunnelling domains)
+    allowedHosts: true,
+    hmr: {
+      // Let the browser compute the HMR host from the preview URL
+      clientPort: 443,
+      protocol: "wss",
+    },
     fs: {
       allow: ["./client", "./shared", "index.html", "./node_modules"],
       deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "server/**"],

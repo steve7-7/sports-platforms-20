@@ -2,7 +2,7 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import { handleDemo } from "./routes/demo";
-import { getMatchesHandler, getLiveMatchesHandler } from "./routes/matches";
+import { getLiveMatchesHandler, getLiveMatchesHealthHandler } from "./routes/matches";
 import { getCountriesHandler, getCountryLeaguesHandler } from "./routes/countries";
 import { getLeaguesHandler, getLeagueDetailHandler, getLeagueStandingsHandler, getLeagueTeamsHandler } from "./routes/leagues";
 
@@ -23,8 +23,10 @@ export function createServer() {
   app.get("/api/demo", handleDemo);
 
   // Sports API routes
-  app.get("/api/matches", getMatchesHandler);
   app.get("/api/live-matches", getLiveMatchesHandler);
+  app.get("/api/live-matches/health", getLiveMatchesHealthHandler);
+  // Backwards-compatible alias: same payload as /api/live-matches
+  app.get("/api/matches", getLiveMatchesHandler);
   app.get("/api/countries", getCountriesHandler);
   app.get("/api/countries/:countryCode", getCountryLeaguesHandler);
   app.get("/api/leagues", getLeaguesHandler);

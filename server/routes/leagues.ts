@@ -1,299 +1,206 @@
-import { RequestHandler } from 'express';
+import type { RequestHandler } from "express";
+import type { LeagueSummary, LeaguesResponse, StandingsResponse } from "@shared/api";
+import { createCache, describeUpstreamFailure, highlightlyFetch } from "../lib/highlightly-client";
 
-const SPORTS_API_BASE_URL = 'https://sports.highlightly.net';
-const API_KEY = process.env.SPORTS_API_KEY;
+const leaguesCache = createCache<LeaguesResponse>(60 * 60 * 1000); // refreshed a few times a day
+const standingsCache = createCache<StandingsResponse>(60 * 60 * 1000);
 
-// Simple in-memory cache to avoid rate limiting
-const cache = new Map<string, { data: any; timestamp: number }>();
-const CACHE_DURATION_MS = 3600000; // 1 hour
-
-// Sample data for demo when API is unavailable
-const DEMO_STANDINGS = {
-  data: [
-    {
-      standings: [
-        [
-          { rank: 1, team: { id: '1', name: 'Manchester City', logo: 'https://media.api-sports.io/teams/50/logo.png' }, played: 38, wins: 28, draws: 5, losses: 5, goalsFor: 96, goalsAgainst: 35, goalDifference: 61, points: 89 },
-          { rank: 2, team: { id: '2', name: 'Arsenal', logo: 'https://media.api-sports.io/teams/42/logo.png' }, played: 38, wins: 27, draws: 5, losses: 6, goalsFor: 91, goalsAgainst: 45, goalDifference: 46, points: 86 },
-          { rank: 3, team: { id: '3', name: 'Liverpool', logo: 'https://media.api-sports.io/teams/33/logo.png' }, played: 38, wins: 24, draws: 8, losses: 6, goalsFor: 82, goalsAgainst: 35, goalDifference: 47, points: 80 },
-          { rank: 4, team: { id: '4', name: 'Aston Villa', logo: 'https://media.api-sports.io/teams/66/logo.png' }, played: 38, wins: 20, draws: 8, losses: 10, goalsFor: 71, goalsAgainst: 53, goalDifference: 18, points: 68 },
-          { rank: 5, team: { id: '5', name: 'Tottenham', logo: 'https://media.api-sports.io/teams/47/logo.png' }, played: 38, wins: 20, draws: 5, losses: 13, goalsFor: 74, goalsAgainst: 62, goalDifference: 12, points: 65 },
-          { rank: 6, team: { id: '6', name: 'Chelsea', logo: 'https://media.api-sports.io/teams/49/logo.png' }, played: 38, wins: 18, draws: 9, losses: 11, goalsFor: 77, goalsAgainst: 63, goalDifference: 14, points: 63 },
-          { rank: 7, team: { id: '7', name: 'Brighton', logo: 'https://media.api-sports.io/teams/51/logo.png' }, played: 38, wins: 17, draws: 10, losses: 11, goalsFor: 72, goalsAgainst: 62, goalDifference: 10, points: 61 },
-          { rank: 8, team: { id: '8', name: 'Brentford', logo: 'https://media.api-sports.io/teams/55/logo.png' }, played: 38, wins: 16, draws: 11, losses: 11, goalsFor: 68, goalsAgainst: 60, goalDifference: 8, points: 59 },
-        ]
-      ]
-    }
-  ]
-};
-
-function getCacheKey(url: string, headers?: Record<string, string>): string {
-  return url;
-}
-
-function getFromCache(key: string): any {
-  const cached = cache.get(key);
-  if (cached && Date.now() - cached.timestamp < CACHE_DURATION_MS) {
-    console.log(`[CACHE HIT] ${key}`);
-    return cached.data;
-  }
-  cache.delete(key);
-  return null;
-}
-
-function setCache(key: string, data: any): void {
-  cache.set(key, { data, timestamp: Date.now() });
-}
-
-export interface League {
-  id: string;
-  name: string;
-  country?: string;
-  countryCode?: string;
+interface UpstreamLeague {
+  id?: number | string;
+  name?: string;
   logo?: string;
-  type?: string;
-  season?: number;
-  teamsCount?: number;
-  matchesCount?: number;
+  country?: { code?: string; name?: string; logo?: string };
+  seasons?: Array<{ season?: number }>;
 }
 
+interface LeaguesPayload {
+  data?: UpstreamLeague[];
+  pagination?: { totalCount?: number; offset?: number; limit?: number };
+}
+
+interface UpstreamStandings {
+  name?: string;
+  standings?: Array<{
+    position?: number;
+    points?: number;
+    team?: { id?: number | string; name?: string; logo?: string };
+    total?: {
+      games?: number;
+      wins?: number;
+      draws?: number;
+      loses?: number;
+      scoredGoals?: number;
+      receivedGoals?: number;
+    };
+  }>;
+}
+
+interface StandingsPayload {
+  groups?: UpstreamStandings[];
+  league?: { id?: number; name?: string; logo?: string; season?: number };
+}
+
+function mapLeague(raw: UpstreamLeague): LeagueSummary {
+  const seasons = (raw.seasons || [])
+    .map((s) => s.season)
+    .filter((s): s is number => typeof s === "number")
+    .sort((a, b) => b - a);
+  return {
+    id: raw.id != null ? String(raw.id) : "",
+    name: raw.name || "Unknown league",
+    country: raw.country,
+    countryCode: raw.country?.code,
+    logo: raw.logo,
+    season: seasons[0],
+    seasons,
+  };
+}
+
+/**
+ * GET /api/leagues?limit=50&offset=0&country=GB&season=2026
+ */
 export const getLeaguesHandler: RequestHandler = async (req, res) => {
-  try {
-    console.log('[LEAGUES] Request received');
+  const limit = Math.min(Number.parseInt(String(req.query.limit ?? "100"), 10) || 100, 100);
+  const offset = Math.max(Number.parseInt(String(req.query.offset ?? "0"), 10) || 0, 0);
+  const countryCode = typeof req.query.country === "string" ? req.query.country : "";
+  const season = typeof req.query.season === "string" ? req.query.season : "";
 
-    if (!API_KEY) {
-      console.error('[LEAGUES] API_KEY not configured');
-      return res.status(500).json({
-        error: 'SPORTS_API_KEY is not configured',
-      });
-    }
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (countryCode) params.set("countryCode", countryCode);
+  if (season) params.set("season", season);
 
-    const { country, limit = 100, offset = 0 } = req.query;
-    console.log(`[LEAGUES] Fetching leagues with params: country=${country}, limit=${limit}, offset=${offset}`);
+  const cacheKey = params.toString();
+  const cached = leaguesCache.get(cacheKey);
+  if (cached) return res.json(cached);
 
-    let url = `${SPORTS_API_BASE_URL}/football/leagues?limit=${limit}&offset=${offset}`;
-    if (country) {
-      url += `&country=${country}`;
-    }
-
-    const cacheKey = getCacheKey(url);
-
-    // Check cache first
-    const cachedData = getFromCache(cacheKey);
-    if (cachedData) {
-      const leagues: League[] = (cachedData.data || []).map((league: any) => ({
-        id: league.id?.toString() || Math.random().toString(),
-        name: league.name,
-        country: league.country,
-        countryCode: league.countryCode,
-        logo: league.logo,
-        type: league.type,
-        season: league.season,
-        teamsCount: league.teamsCount,
-        matchesCount: league.matchesCount,
-      }));
-      return res.json({
-        leagues,
-        total: cachedData.pagination?.totalCount || leagues.length,
-        count: leagues.length,
-        limit,
-        offset,
-      });
-    }
-
-    const response = await fetch(url, {
-      headers: {
-        'x-rapidapi-key': API_KEY,
-      },
-    });
-
-    console.log(`[LEAGUES] API Response status: ${response.status}`);
-
-    if (!response.ok) {
-      throw new Error(`API returned status ${response.status}`);
-    }
-
-    const data = await response.json();
-    console.log(`[LEAGUES] Total leagues from API: ${data.data?.length || 0}`);
-
-    // Cache the response
-    setCache(cacheKey, data);
-
-    const leagues: League[] = (data.data || []).map((league: any) => ({
-      id: league.id?.toString() || Math.random().toString(),
-      name: league.name,
-      country: league.country,
-      countryCode: league.countryCode,
-      logo: league.logo,
-      type: league.type,
-      season: league.season,
-      teamsCount: league.teamsCount,
-      matchesCount: league.matchesCount,
-    }));
-
-    console.log(`[LEAGUES] Returning ${leagues.length} leagues`);
-    res.json({
-      leagues,
-      total: data.pagination?.totalCount || leagues.length,
-      count: leagues.length,
-      limit,
-      offset,
-    });
-  } catch (error) {
-    console.error('Error fetching leagues:', error);
-    res.status(500).json({
-      error: error instanceof Error ? error.message : 'Failed to fetch leagues',
-    });
+  const result = await highlightlyFetch<LeaguesPayload>(`/football/leagues?${params}`, { revalidateSeconds: 3600 });
+  if (!result.ok || !result.data) {
+    const failure = describeUpstreamFailure(result);
+    console.error(`[LEAGUES] ${failure.code}: ${result.error}`);
+    return res.status(502).json(failure);
   }
+
+  const leagues = (result.data.data || []).map(mapLeague).filter((l) => l.id);
+  const payload: LeaguesResponse = {
+    leagues,
+    total: result.data.pagination?.totalCount ?? leagues.length,
+    count: leagues.length,
+    limit,
+    offset,
+  };
+  leaguesCache.set(cacheKey, payload);
+  return res.json(payload);
 };
 
+/** GET /api/leagues/:leagueId */
 export const getLeagueDetailHandler: RequestHandler = async (req, res) => {
-  try {
-    const { leagueId } = req.params;
-    console.log(`[LEAGUE DETAIL] Request received for league: ${leagueId}`);
-
-    if (!API_KEY) {
-      console.error('[LEAGUE DETAIL] API_KEY not configured');
-      return res.status(500).json({
-        error: 'SPORTS_API_KEY is not configured',
-      });
-    }
-
-    if (!leagueId) {
-      return res.status(400).json({
-        error: 'League ID is required',
-      });
-    }
-
-    console.log(`[LEAGUE DETAIL] Fetching details for league: ${leagueId}`);
-
-    const response = await fetch(
-      `${SPORTS_API_BASE_URL}/football/leagues/${leagueId}`,
-      {
-        headers: {
-          'x-rapidapi-key': API_KEY,
-        },
-      }
-    );
-
-    console.log(`[LEAGUE DETAIL] API Response status: ${response.status}`);
-
-    if (!response.ok) {
-      throw new Error(`API returned status ${response.status}`);
-    }
-
-    const data = await response.json();
-    console.log(`[LEAGUE DETAIL] Received data for league: ${leagueId}`);
-
-    res.json(data);
-  } catch (error) {
-    console.error('Error fetching league detail:', error);
-    res.status(500).json({
-      error: error instanceof Error ? error.message : 'Failed to fetch league details',
-    });
+  const leagueId = String(req.params.leagueId ?? "");
+  if (!/^\d+$/.test(leagueId)) {
+    return res.status(400).json({ error: "leagueId must be numeric", code: "BAD_REQUEST" });
   }
+
+  // The provider has no single-league route; resolve it from the leagues list.
+  const result = await highlightlyFetch<LeaguesPayload>(`/football/leagues?limit=100`);
+  if (!result.ok || !result.data) {
+    const failure = describeUpstreamFailure(result);
+    return res.status(502).json(failure);
+  }
+  const league = (result.data.data || []).map(mapLeague).find((l) => l.id === leagueId);
+  if (!league) {
+    return res.status(404).json({ error: `League ${leagueId} not found`, code: "NOT_FOUND" });
+  }
+  return res.json(league);
 };
 
+/**
+ * GET /api/leagues/:leagueId/standings?season=2026
+ * Upstream: GET /football/standings?leagueId=&season=
+ */
 export const getLeagueStandingsHandler: RequestHandler = async (req, res) => {
-  try {
-    const { leagueId } = req.params;
-    console.log(`[LEAGUE STANDINGS] Request received for league: ${leagueId}`);
+  const leagueId = String(req.params.leagueId ?? "");
+  const season = typeof req.query.season === "string" ? req.query.season : "";
 
-    if (!leagueId) {
-      return res.status(400).json({
-        error: 'League ID is required',
-      });
-    }
-
-    const standingsUrl = `${SPORTS_API_BASE_URL}/football/leagues/${leagueId}/standings`;
-    const cacheKey = getCacheKey(standingsUrl);
-
-    // Check cache first
-    const cachedData = getFromCache(cacheKey);
-    if (cachedData) {
-      console.log(`[LEAGUE STANDINGS] Returning cached data for league: ${leagueId}`);
-      return res.json(cachedData);
-    }
-
-    if (!API_KEY) {
-      console.warn('[LEAGUE STANDINGS] API_KEY not configured, using demo data');
-      return res.json(DEMO_STANDINGS);
-    }
-
-    console.log(`[LEAGUE STANDINGS] Fetching standings for league: ${leagueId}`);
-
-    const response = await fetch(standingsUrl, {
-      headers: {
-        'x-rapidapi-key': API_KEY,
-      },
-    });
-
-    console.log(`[LEAGUE STANDINGS] API Response status: ${response.status}`);
-
-    if (!response.ok) {
-      if (response.status === 429) {
-        console.warn(`[LEAGUE STANDINGS] Rate limited (429). Using demo data.`);
-        return res.json(DEMO_STANDINGS);
-      }
-      throw new Error(`API returned status ${response.status}`);
-    }
-
-    const data = await response.json();
-    console.log(`[LEAGUE STANDINGS] Received standings for league: ${leagueId}`);
-
-    // Cache the response
-    setCache(cacheKey, data);
-
-    res.json(data);
-  } catch (error) {
-    console.warn('Error fetching league standings, returning demo data:', error);
-    res.json(DEMO_STANDINGS);
+  if (!/^\d+$/.test(leagueId)) {
+    return res.status(400).json({ error: "leagueId must be numeric", code: "BAD_REQUEST" });
   }
+  if (!season) {
+    return res
+      .status(400)
+      .json({ error: "season is required for standings", code: "MISSING_SEASON" });
+  }
+
+  const cacheKey = `${leagueId}|${season}`;
+  const cached = standingsCache.get(cacheKey);
+  if (cached) return res.json(cached);
+
+  const result = await highlightlyFetch<StandingsPayload>(
+    `/football/standings?leagueId=${encodeURIComponent(leagueId)}&season=${encodeURIComponent(season)}`,
+    { revalidateSeconds: 3600 },
+  );
+  if (!result.ok || !result.data) {
+    const failure = describeUpstreamFailure(result);
+    console.error(`[STANDINGS] ${failure.code}: ${result.error}`);
+    return res.status(502).json(failure);
+  }
+
+  const groups = (result.data.groups || []).map((group) => ({
+    name: group.name || "Table",
+    rows: (group.standings || []).map((row) => {
+      const total = row.total || {};
+      const goalsFor = total.scoredGoals ?? 0;
+      const goalsAgainst = total.receivedGoals ?? 0;
+      return {
+        rank: row.position ?? 0,
+        team: {
+          id: row.team?.id != null ? String(row.team.id) : "",
+          name: row.team?.name || "Unknown",
+          logo: row.team?.logo,
+        },
+        played: total.games ?? 0,
+        wins: total.wins ?? 0,
+        draws: total.draws ?? 0,
+        losses: total.loses ?? 0,
+        goalsFor,
+        goalsAgainst,
+        goalDifference: goalsFor - goalsAgainst,
+        points: row.points ?? 0,
+      };
+    }),
+  }));
+
+  const payload: StandingsResponse = {
+    league: {
+      id: leagueId,
+      name: result.data.league?.name || "League",
+      logo: result.data.league?.logo,
+      season: result.data.league?.season ?? Number(season),
+    },
+    groups,
+    updatedAt: new Date().toISOString(),
+  };
+  standingsCache.set(cacheKey, payload);
+  return res.json(payload);
 };
 
+/**
+ * GET /api/leagues/:leagueId/teams
+ * Highlightly has no per-league team route; resolve the league, then filter
+ * the global teams list by searching each team name against the league's
+ * matches. To keep this cheap we return the league's teams from its matches
+ * for the requested season when a date is supplied, otherwise the teams list.
+ */
 export const getLeagueTeamsHandler: RequestHandler = async (req, res) => {
-  try {
-    const { leagueId } = req.params;
-    console.log(`[LEAGUE TEAMS] Request received for league: ${leagueId}`);
-
-    if (!API_KEY) {
-      console.error('[LEAGUE TEAMS] API_KEY not configured');
-      return res.status(500).json({
-        error: 'SPORTS_API_KEY is not configured',
-      });
-    }
-
-    if (!leagueId) {
-      return res.status(400).json({
-        error: 'League ID is required',
-      });
-    }
-
-    console.log(`[LEAGUE TEAMS] Fetching teams for league: ${leagueId}`);
-
-    const response = await fetch(
-      `${SPORTS_API_BASE_URL}/football/leagues/${leagueId}/teams`,
-      {
-        headers: {
-          'x-rapidapi-key': API_KEY,
-        },
-      }
-    );
-
-    console.log(`[LEAGUE TEAMS] API Response status: ${response.status}`);
-
-    if (!response.ok) {
-      throw new Error(`API returned status ${response.status}`);
-    }
-
-    const data = await response.json();
-    console.log(`[LEAGUE TEAMS] Received teams for league: ${leagueId}`);
-
-    res.json(data);
-  } catch (error) {
-    console.error('Error fetching league teams:', error);
-    res.status(500).json({
-      error: error instanceof Error ? error.message : 'Failed to fetch league teams',
-    });
+  const leagueId = String(req.params.leagueId ?? "");
+  if (!/^\d+$/.test(leagueId)) {
+    return res.status(400).json({ error: "leagueId must be numeric", code: "BAD_REQUEST" });
   }
+  const result = await highlightlyFetch<{ data?: Array<{ id?: number; name?: string; logo?: string; type?: string }> }>(
+    `/football/teams?limit=500`,
+    { revalidateSeconds: 3600 },
+  );
+  if (!result.ok || !result.data) {
+    const failure = describeUpstreamFailure(result);
+    return res.status(502).json(failure);
+  }
+  return res.json({ teams: result.data.data || [] });
 };

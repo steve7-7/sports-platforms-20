@@ -184,7 +184,7 @@ export default function Index() {
                       <div>
                         <div className="font-bold text-sm">{league.name}</div>
                         <div className="text-xs text-gray-400">
-                          {league.teamsCount ? `${league.teamsCount} Teams` : typeof league.country === 'string' ? league.country : league.country?.name || 'Football'}
+                          {league.country?.name || (league.season ? `${league.season} season` : 'Football')}
                         </div>
                       </div>
                     </div>
@@ -256,17 +256,20 @@ export default function Index() {
                       <span>
                         {match.status === 'live' ? (
                           <span className="inline-flex items-center gap-1 text-red-400">
-                            <span className="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse" /> LIVE {match.minute}'
+                            <span className="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse" />
+                            LIVE {match.minute > 0 ? `${match.minute}'` : ''}
                           </span>
-                        ) : match.status === 'upcoming' ? (
-                          <span className="text-blue-400">{match.time}</span>
-                        ) : (
+                        ) : match.status === 'halftime' ? (
+                          <span className="text-yellow-400">HT</span>
+                        ) : match.status === 'finished' ? (
                           <span>FT</span>
+                        ) : match.status === 'upcoming' ? (
+                          <span className="text-blue-400">{match.time || 'Scheduled'}</span>
+                        ) : (
+                          <span className="text-gray-400">{match.state}</span>
                         )}
                       </span>
-                      {match.possessionHome !== undefined && (
-                        <span>{match.possessionHome}% possession</span>
-                      )}
+                      <span className="truncate">{match.league}</span>
                     </div>
                   </motion.div>
                 ))}
@@ -275,7 +278,14 @@ export default function Index() {
 
             {!loading && matches.length === 0 && (
               <div className="text-center py-8 text-gray-400">
-                <p>No matches available</p>
+                {error ? (
+                  <div className="bg-red-900/20 border border-red-800 rounded-lg p-4 text-red-200 text-left">
+                    <p className="font-semibold">Live scores are temporarily unavailable</p>
+                    <p className="text-sm mt-1 text-red-300/80">{error}</p>
+                  </div>
+                ) : (
+                  <p>No matches scheduled today</p>
+                )}
               </div>
             )}
           </div>

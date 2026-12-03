@@ -1,18 +1,9 @@
 import { useEffect, useState } from 'react';
+import type { LeagueSummary, LeaguesResponse } from '@shared/api';
 
-export interface League {
-  id: string;
-  name: string;
-  country?: string | { code?: string; name?: string; logo?: string };
-  countryCode?: string;
-  logo?: string;
-  type?: string;
-  season?: number;
-  teamsCount?: number;
-  matchesCount?: number;
-}
+export type League = LeagueSummary;
 
-export function useLeagues(refreshInterval = 60000) {
+export function useLeagues(refreshInterval = 300000) {
   const [leagues, setLeagues] = useState<League[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -21,16 +12,18 @@ export function useLeagues(refreshInterval = 60000) {
     try {
       if (isInitial) setLoading(true);
       const res = await fetch('/api/leagues?limit=50');
-      if (!res.ok) throw new Error('Failed to fetch leagues');
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
 
-      const leaguesArray = Array.isArray(data) ? data : data.leagues || [];
-      setLeagues(leaguesArray);
+      if (!res.ok) {
+        throw new Error(data?.error || `Failed to fetch leagues (${res.status})`);
+      }
+
+      const payload = data as LeaguesResponse | League[];
+      setLeagues(Array.isArray(payload) ? payload : payload.leagues || []);
       setError(null);
     } catch (err) {
       console.error('Error fetching leagues:', err);
       setError(err instanceof Error ? err.message : 'Unknown error');
-      setLeagues([]);
     } finally {
       if (isInitial) setLoading(false);
     }
@@ -38,11 +31,7 @@ export function useLeagues(refreshInterval = 60000) {
 
   useEffect(() => {
     fetchLeagues(true);
-
-    const interval = setInterval(() => {
-      fetchLeagues(false);
-    }, refreshInterval);
-
+    const interval = setInterval(() => fetchLeagues(false), refreshInterval);
     return () => clearInterval(interval);
   }, [refreshInterval]);
 

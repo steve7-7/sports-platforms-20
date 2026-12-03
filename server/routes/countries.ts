@@ -1,111 +1,81 @@
-import { RequestHandler } from 'express';
-
-const SPORTS_API_BASE_URL = 'https://sports.highlightly.net';
-const API_KEY = process.env.SPORTS_API_KEY;
+import type { RequestHandler } from "express";
+import { createCache, describeUpstreamFailure, highlightlyFetch } from "../lib/highlightly-client";
 
 export interface Country {
   code: string;
   name: string;
+  /** Country flag / logo URL from the provider. */
   flag?: string;
-  continent?: string;
-  leaguesCount?: number;
 }
 
-export const getCountriesHandler: RequestHandler = async (req, res) => {
-  try {
-    console.log('[COUNTRIES] Request received');
+interface UpstreamCountry {
+  code?: string;
+  name?: string;
+  logo?: string;
+}
 
-    if (!API_KEY) {
-      console.error('[COUNTRIES] API_KEY not configured');
-      return res.status(500).json({
-        error: 'SPORTS_API_KEY is not configured',
-      });
-    }
+const countriesCache = createCache<{ countries: Country[]; total: number }>(24 * 60 * 60 * 1000);
 
-    console.log('[COUNTRIES] Fetching countries...');
+/**
+ * GET /api/countries
+ * Upstream: GET /football/countries -> [{ code, name, logo }]
+ */
+export const getCountriesHandler: RequestHandler = async (_req, res) => {
+  const cached = countriesCache.get("all");
+  if (cached) return res.json(cached);
 
-    const response = await fetch(
-      `${SPORTS_API_BASE_URL}/football/countries`,
-      {
-        headers: {
-          'x-rapidapi-key': API_KEY,
-        },
-      }
-    );
-
-    console.log(`[COUNTRIES] API Response status: ${response.status}`);
-
-    if (!response.ok) {
-      throw new Error(`API returned status ${response.status}`);
-    }
-
-    const data = await response.json();
-    console.log(`[COUNTRIES] Total countries from API: ${data.data?.length || 0}`);
-
-    const countries: Country[] = (data.data || []).map((country: any) => ({
-      code: country.code || country.id,
-      name: country.name,
-      flag: country.flag,
-      continent: country.continent,
-      leaguesCount: country.leagueCount || 0,
-    }));
-
-    console.log(`[COUNTRIES] Returning ${countries.length} countries`);
-    res.json({
-      countries,
-      total: countries.length,
-    });
-  } catch (error) {
-    console.error('Error fetching countries:', error);
-    res.status(500).json({
-      error: error instanceof Error ? error.message : 'Failed to fetch countries',
-    });
+  const result = await highlightlyFetch<UpstreamCountry[] | { data?: UpstreamCountry[] }>(
+    `/football/countries`,
+    { revalidateSeconds: 86_400 },
+  );
+  if (!result.ok || !result.data) {
+    const failure = describeUpstreamFailure(result);
+    console.error(`[COUNTRIES] ${failure.code}: ${result.error}`);
+    return res.status(502).json(failure);
   }
+
+  const list = Array.isArray(result.data) ? result.data : result.data.data || [];
+  const countries: Country[] = list
+    .filter((c) => c.code && c.name)
+    .map((c) => ({ code: String(c.code), name: String(c.name), flag: c.logo }));
+
+  const payload = { countries, total: countries.length };
+  countriesCache.set("all", payload);
+  return res.json(payload);
 };
 
+/**
+ * GET /api/countries/:countryCode
+ * Upstream: GET /football/leagues?countryCode=XX
+ */
 export const getCountryLeaguesHandler: RequestHandler = async (req, res) => {
-  try {
-    const { countryCode } = req.params;
-    console.log(`[COUNTRY LEAGUES] Request received for country: ${countryCode}`);
-
-    if (!API_KEY) {
-      console.error('[COUNTRY LEAGUES] API_KEY not configured');
-      return res.status(500).json({
-        error: 'SPORTS_API_KEY is not configured',
-      });
-    }
-
-    if (!countryCode) {
-      return res.status(400).json({
-        error: 'Country code is required',
-      });
-    }
-
-    console.log(`[COUNTRY LEAGUES] Fetching leagues for country: ${countryCode}`);
-
-    const response = await fetch(
-      `${SPORTS_API_BASE_URL}/football/countries/${countryCode}`,
-      {
-        headers: {
-          'x-rapidapi-key': API_KEY,
-        },
-      }
-    );
-
-    console.log(`[COUNTRY LEAGUES] API Response status: ${response.status}`);
-
-    if (!response.ok) {
-      throw new Error(`API returned status ${response.status}`);
-    }
-
-    const data = await response.json();
-    console.log(`[COUNTRY LEAGUES] Received data for country: ${countryCode}`);
-
-    res.json(data);
-  } catch (error) {
-    console.error('Error fetching country leagues:', error);
-    res.status(500).json({
-      error: error instanceof Error ? error.message : 'Failed to fetch country leagues',
-    });
+  const countryCode = String(req.params.countryCode ?? "");
+  if (!/^[A-Za-z]{2,3}$/.test(countryCode)) {
+    return res.status(400).json({ error: "countryCode must be an ISO country code", code: "BAD_REQUEST" });
   }
+
+  const result = await highlightlyFetch<{
+    data?: Array<{
+      id?: number;
+      name?: string;
+      logo?: string;
+      country?: { code?: string; name?: string; logo?: string };
+      seasons?: Array<{ season?: number }>;
+    }>;
+  }>(`/football/leagues?countryCode=${encodeURIComponent(countryCode.toUpperCase())}&limit=100`, {
+    revalidateSeconds: 3600,
+  });
+  if (!result.ok || !result.data) {
+    const failure = describeUpstreamFailure(result);
+    return res.status(502).json(failure);
+  }
+
+  const leagues = (result.data.data || []).map((l) => ({
+    id: l.id != null ? String(l.id) : "",
+    name: l.name,
+    logo: l.logo,
+    country: l.country,
+    seasons: (l.seasons || []).map((s) => s.season).filter((s) => typeof s === "number"),
+  }));
+  return res.json({ countryCode: countryCode.toUpperCase(), leagues, count: leagues.length });
 };
