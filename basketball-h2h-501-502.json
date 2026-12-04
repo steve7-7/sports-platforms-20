@@ -1,0 +1,113 @@
+{
+  "payload": {
+    "teams": {
+      "one": "Real Madrid",
+      "two": "Barcelona"
+    },
+    "games": [
+      {
+        "match": {
+          "id": "12",
+          "homeTeam": "Real Madrid",
+          "awayTeam": "Barcelona",
+          "homeTeamId": "501",
+          "awayTeamId": "502",
+          "homeScore": 101,
+          "awayScore": 98,
+          "state": "Finished after over time",
+          "status": "finished",
+          "overtime": true,
+          "periods": [
+            {
+              "label": "OT",
+              "home": 13,
+              "away": 10
+            }
+          ],
+          "league": "Liga ACB",
+          "leagueId": "8090",
+          "season": 2025,
+          "country": "Australia",
+          "countryCode": "AU",
+          "stage": "Final",
+          "week": "1",
+          "kickoff": "2026-01-14T19:00:00.000Z",
+          "date": "Jan 14",
+          "time": "19:00"
+        },
+        "home": true,
+        "teamScore": 101,
+        "opponentScore": 98,
+        "opponent": "Barcelona",
+        "result": "W"
+      },
+      {
+        "match": {
+          "id": "11",
+          "homeTeam": "Barcelona",
+          "awayTeam": "Real Madrid",
+          "homeTeamId": "502",
+          "awayTeamId": "501",
+          "homeScore": 81,
+          "awayScore": 79,
+          "state": "Finished",
+          "status": "finished",
+          "overtime": false,
+          "periods": [],
+          "league": "Liga ACB",
+          "leagueId": "8090",
+          "season": 2025,
+          "country": "Australia",
+          "countryCode": "AU",
+          "stage": "Final",
+          "week": "1",
+          "kickoff": "2025-05-10T19:00:00.000Z",
+          "date": "May 10",
+          "time": "19:00"
+        },
+        "home": false,
+        "teamScore": 79,
+        "opponentScore": 81,
+        "opponent": "Barcelona",
+        "result": "L"
+      },
+      {
+        "match": {
+          "id": "10",
+          "homeTeam": "Real Madrid",
+          "awayTeam": "Barcelona",
+          "homeTeamId": "501",
+          "awayTeamId": "502",
+          "homeScore": 92,
+          "awayScore": 88,
+          "state": "Finished",
+          "status": "finished",
+          "overtime": false,
+          "periods": [],
+          "league": "Liga ACB",
+          "leagueId": "8090",
+          "season": 2025,
+          "country": "Australia",
+          "countryCode": "AU",
+          "stage": "Final",
+          "week": "1",
+          "kickoff": "2025-03-02T19:00:00.000Z",
+          "date": "Mar 2",
+          "time": "19:00"
+        },
+        "home": true,
+        "teamScore": 92,
+        "opponentScore": 88,
+        "opponent": "Barcelona",
+        "result": "W"
+      }
+    ],
+    "summary": {
+      "one": 2,
+      "two": 1,
+      "meetings": 3
+    },
+    "updatedAt": "2026-12-04T01:13:16.547Z",
+    "via": "snapshot"
+  }
+}
