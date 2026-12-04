@@ -2167,6 +2167,52 @@ export function parsePlayerSearch(raw: unknown, query?: string): PlayerSearchRes
   };
 }
 
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/**
+ * The provider is inconsistent: the summary route sends `DD/MM/YYYY`, the
+ * transfer rows send `MMM D, YYYY`, and the statistics rows send `YY/YY`
+ * season labels. Normalise dates to ISO so sorting and display agree.
+ */
+export function normalisePlayerDate(value: unknown): string | undefined {
+  const raw = str(value);
+  if (!raw) return undefined;
+
+  // DD/MM/YYYY or D/M/YY
+  const slashed = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/);
+  if (slashed) {
+    const day = Number.parseInt(slashed[1], 10);
+    const month = Number.parseInt(slashed[2], 10);
+    let year = Number.parseInt(slashed[3], 10);
+    if (slashed[3].length === 2) year += year > 70 ? 1900 : 2000;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  }
+
+  // MMM D, YYYY  (e.g. "Sep 18, 2024")
+  const named = raw.match(/^([A-Za-z]{3,})[a-z]*\s+(\d{1,2}),?\s+(\d{4})$/);
+  if (named) {
+    const month = MONTHS.indexOf(named[1].slice(0, 3).toLowerCase()) + 1;
+    if (month > 0) {
+      const day = Number.parseInt(named[2], 10);
+      return `${named[3]}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  }
+
+  // DD.MM.YYYY (injury rows use this)
+  const dotted = raw.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+  if (dotted) {
+    const day = Number.parseInt(dotted[1], 10);
+    const month = Number.parseInt(dotted[2], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${dotted[3]}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  }
+
+  return raw;
+}
+
 function parseTransfer(row: Record<string, unknown>): PlayerTransfer | null {
   const to = str(row.to);
   const from = str(row.from);
@@ -2176,7 +2222,7 @@ function parseTransfer(row: Record<string, unknown>): PlayerTransfer | null {
     from,
     type: str(row.type) ?? "transfer",
     season: str(row.season),
-    transferDate: str(row.transferDate),
+    transferDate: normalisePlayerDate(row.transferDate),
     fee: str(row.fee),
     marketValue: str(row.marketValue),
   };
@@ -2277,7 +2323,7 @@ export function buildPlayerResponse(
   const profile: PlayerProfile | undefined = profileRaw
     ? {
         fullName: str(profileRaw.fullName),
-        birthDate: str(profileRaw.birthDate),
+        birthDate: normalisePlayerDate(profileRaw.birthDate),
         birthPlace: str(profileRaw.birthPlace),
         citizenship: str(profileRaw.citizenship),
         height: str(profileRaw.height),
@@ -2285,9 +2331,9 @@ export function buildPlayerResponse(
         positionMain: str(positionRaw?.main),
         positionSecondary: str(positionRaw?.secondary),
         club: str(clubRaw?.current),
-        joinedAt: str(clubRaw?.joinedAt),
-        contractExpiry: str(clubRaw?.contractExpiry),
-        latestContractExtension: str(clubRaw?.latestContractExtension),
+        joinedAt: normalisePlayerDate(clubRaw?.joinedAt),
+        contractExpiry: normalisePlayerDate(clubRaw?.contractExpiry),
+        latestContractExtension: normalisePlayerDate(clubRaw?.latestContractExtension),
       }
     : undefined;
 
@@ -2302,12 +2348,14 @@ export function buildPlayerResponse(
     ? (summary!.marketValue as unknown[])
         .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === "object")
         .map((r) => ({
-          recordedDate: str(r.recordedDate),
+          recordedDate: normalisePlayerDate(r.recordedDate),
           club: str(r.club),
           value: r.value != null ? num(r.value) : undefined,
           age: r.age != null ? num(r.age) : undefined,
           currency: str(r.currency),
         }))
+        // Provider sends newest first; a value trend reads oldest -> newest.
+        .sort((a, b) => String(a.recordedDate ?? "").localeCompare(String(b.recordedDate ?? "")))
     : [];
 
   const injuries = Array.isArray(summary?.injuries)
@@ -2316,8 +2364,8 @@ export function buildPlayerResponse(
         .map((r) => ({
           reason: str(r.reason),
           season: str(r.season),
-          fromDate: str(r.fromDate),
-          toDate: str(r.toDate),
+          fromDate: normalisePlayerDate(r.fromDate),
+          toDate: normalisePlayerDate(r.toDate),
           missedGames: r.missedGames != null ? num(r.missedGames) : undefined,
           absentDurationInDays: r.absentDurationInDays != null ? num(r.absentDurationInDays) : undefined,
         }))

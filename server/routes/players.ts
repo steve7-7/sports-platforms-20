@@ -90,6 +90,25 @@ export const getPlayerSearchHandler: RequestHandler = async (req, res) => {
  * The summary and statistics come from two provider routes; both are fetched
  * and merged so the page only makes one request.
  */
+/**
+ * A snapshot may hold either an already-built PlayerResponse (what this route
+ * mirrors) or the raw {summary, statistics} pair. Accept both, otherwise the
+ * snapshot leg silently returns nothing.
+ */
+function payloadFromSnapshot(snapshot: unknown, via: string): PlayerResponse | null {
+  if (!snapshot || typeof snapshot !== "object") return null;
+  const obj = snapshot as Record<string, unknown>;
+  if (obj.id != null && (Array.isArray(obj.seasons) || Array.isArray(obj.transfers))) {
+    return { ...(obj as unknown as PlayerResponse), via };
+  }
+  return buildPlayerResponse(
+    String(obj.playerId ?? ""),
+    obj.summary ?? null,
+    obj.statistics ?? null,
+    { via },
+  );
+}
+
 export const getPlayerHandler: RequestHandler = async (req, res) => {
   const playerId = numericId(req.params.playerId);
   if (!playerId) {
@@ -120,10 +139,7 @@ export const getPlayerHandler: RequestHandler = async (req, res) => {
     if (payload) {
       playerCache.set(cacheKey, payload);
       // Mirror the raw rows so the snapshot fallbacks can serve this player later.
-      void publishToGithubSnapshot(`player-${playerId}`, {
-        summary: summary.ok ? summary.data : null,
-        statistics: stats.ok ? stats.data : null,
-      }).catch(() => {
+      void publishToGithubSnapshot(`player-${playerId}`, payload).catch(() => {
         /* best effort */
       });
       return res.json(payload);
@@ -150,8 +166,7 @@ export const getPlayerHandler: RequestHandler = async (req, res) => {
       via === "relay-snapshot"
         ? await fetchFromRelaySnapshot<unknown>(`player-${playerId}`)
         : await fetchFromGithubSnapshot<unknown>(`player-${playerId}`);
-    const body = snapshot as { summary?: unknown; statistics?: unknown } | null;
-    const payload = buildPlayerResponse(playerId, body?.summary ?? null, body?.statistics ?? null, { via });
+    const payload = payloadFromSnapshot(snapshot, via);
     if (payload) {
       playerCache.set(cacheKey, payload);
       return res.json(payload);

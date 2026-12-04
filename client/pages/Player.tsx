@@ -35,6 +35,17 @@ function Stat({ label, value, sub }: { label: string; value: string | number; su
   );
 }
 
+/** Dates arrive normalised as ISO; show them the way a reader expects. */
+function formatDate(value: string | undefined): string {
+  if (!value) return '—';
+  const m = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return value; // already human, or a season label like "24/25"
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const month = months[Number.parseInt(m[2], 10) - 1];
+  if (!month) return value;
+  return `${month} ${Number.parseInt(m[3], 10)}, ${m[1]}`;
+}
+
 function formatMoney(value: number | undefined, currency?: string): string {
   if (value == null || !Number.isFinite(value)) return '—';
   const sym = currency || '€';
@@ -151,11 +162,11 @@ function MarketValueSpark({ points }: { points: PlayerMarketValue[] }) {
         <path d={path} fill="none" stroke={rising ? '#00ff88' : '#f87171'} strokeWidth="2" strokeLinejoin="round" />
       </svg>
       <div className="flex items-center justify-between text-[10px] text-gray-500 mt-1">
-        <span>{first.recordedDate ?? 'earliest'}</span>
+        <span>{formatDate(first.recordedDate)}</span>
         <span className={rising ? 'text-[#00ff88]' : 'text-red-400'}>
           {formatMoney(first.value, first.currency)} → {formatMoney(last.value, last.currency)}
         </span>
-        <span>{last.recordedDate ?? 'latest'}</span>
+        <span>{formatDate(last.recordedDate)}</span>
       </div>
     </div>
   );
@@ -284,7 +295,7 @@ export default function Player() {
                     {player.profile?.birthDate && (
                       <div>
                         <dt className="inline text-gray-500">Born </dt>
-                        <dd className="inline text-gray-300">{player.profile.birthDate}</dd>
+                        <dd className="inline text-gray-300">{formatDate(player.profile.birthDate)}</dd>
                       </div>
                     )}
                     {player.profile?.birthPlace && (
@@ -314,7 +325,7 @@ export default function Player() {
                     {player.profile?.contractExpiry && (
                       <div>
                         <dt className="inline text-gray-500">Contract </dt>
-                        <dd className="inline text-gray-300">{player.profile.contractExpiry}</dd>
+                        <dd className="inline text-gray-300">{formatDate(player.profile.contractExpiry)}</dd>
                       </div>
                     )}
                     {player.profile?.positionSecondary && (
@@ -401,7 +412,7 @@ export default function Player() {
                             <span className="font-semibold">{t.to}</span>
                           </div>
                           <div className="text-[11px] text-gray-500 flex flex-wrap gap-x-2">
-                            {t.transferDate && <span>{t.transferDate}</span>}
+                            {t.transferDate && <span>{formatDate(t.transferDate)}</span>}
                             {t.season && <span>· {t.season}</span>}
                             <span className="capitalize">· {t.type}</span>
                             {t.fee && <span className="text-gray-400">· {t.fee}</span>}
@@ -432,7 +443,7 @@ export default function Player() {
                               {formatMoney(latest.value, latest.currency)}
                             </span>
                             {latest.recordedDate && (
-                              <span className="text-[11px] text-gray-500 ml-2">as of {latest.recordedDate}</span>
+                              <span className="text-[11px] text-gray-500 ml-2">as of {formatDate(latest.recordedDate)}</span>
                             )}
                           </>
                         );
@@ -451,8 +462,8 @@ export default function Player() {
                         <li key={`${inj.season ?? i}-${inj.reason ?? i}`} className="text-[11px]">
                           <div className="text-gray-300">{inj.reason ?? 'Unspecified'}</div>
                           <div className="text-gray-500">
-                            {inj.fromDate}
-                            {inj.toDate ? ` – ${inj.toDate}` : ''}
+                            {formatDate(inj.fromDate)}
+                            {inj.toDate ? ` – ${formatDate(inj.toDate)}` : ''}
                             {inj.missedGames != null ? ` · ${inj.missedGames} games missed` : ''}
                           </div>
                         </li>

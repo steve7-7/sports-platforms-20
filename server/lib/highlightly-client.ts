@@ -286,8 +286,12 @@ export async function fetchFromGithubSnapshot<T>(name = "live-matches"): Promise
     }
     if (data && typeof data === "object" && "payload" in (data as object)) {
       const envelope = data as SnapshotEnvelope<T>;
-      const age = Date.now() - new Date(envelope.updatedAt).getTime();
-      if (Number.isFinite(age) && age > SNAPSHOT_MAX_AGE_MS) return null;
+      const written = new Date(envelope.updatedAt).getTime();
+      const age = Date.now() - written;
+      // A clock-skewed writer can produce a negative age, which would otherwise
+      // pass the staleness check forever. Treat unreadable or future timestamps
+      // as unusable rather than trusting them.
+      if (!Number.isFinite(written) || age < 0 || age > SNAPSHOT_MAX_AGE_MS) return null;
       return envelope.payload;
     }
     return data as T;
