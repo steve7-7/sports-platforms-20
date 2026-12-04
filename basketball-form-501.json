@@ -1,0 +1,140 @@
+{
+  "payload": {
+    "teamId": "501",
+    "teamName": "Real Madrid",
+    "games": [
+      {
+        "match": {
+          "id": "1",
+          "homeTeam": "Real Madrid",
+          "awayTeam": "Gran Canaria",
+          "homeTeamId": "501",
+          "awayTeamId": "505",
+          "homeScore": 95,
+          "awayScore": 80,
+          "state": "Finished",
+          "status": "finished",
+          "overtime": false,
+          "periods": [],
+          "league": "Liga ACB",
+          "leagueId": "8090",
+          "season": 2025,
+          "country": "Australia",
+          "countryCode": "AU",
+          "stage": "Final",
+          "week": "1",
+          "kickoff": "2026-11-01T19:00:00.000Z",
+          "date": "Nov 1",
+          "time": "19:00"
+        },
+        "home": true,
+        "teamScore": 95,
+        "opponentScore": 80,
+        "opponent": "Gran Canaria",
+        "result": "W"
+      },
+      {
+        "match": {
+          "id": "2",
+          "homeTeam": "Baskonia",
+          "awayTeam": "Real Madrid",
+          "homeTeamId": "503",
+          "awayTeamId": "501",
+          "homeScore": 88,
+          "awayScore": 91,
+          "state": "Finished",
+          "status": "finished",
+          "overtime": false,
+          "periods": [],
+          "league": "Liga ACB",
+          "leagueId": "8090",
+          "season": 2025,
+          "country": "Australia",
+          "countryCode": "AU",
+          "stage": "Final",
+          "week": "1",
+          "kickoff": "2026-11-08T19:00:00.000Z",
+          "date": "Nov 8",
+          "time": "19:00"
+        },
+        "home": false,
+        "teamScore": 91,
+        "opponentScore": 88,
+        "opponent": "Baskonia",
+        "result": "W"
+      },
+      {
+        "match": {
+          "id": "3",
+          "homeTeam": "Real Madrid",
+          "awayTeam": "Valencia Basket",
+          "homeTeamId": "501",
+          "awayTeamId": "504",
+          "homeScore": 78,
+          "awayScore": 85,
+          "state": "Finished",
+          "status": "finished",
+          "overtime": false,
+          "periods": [],
+          "league": "Liga ACB",
+          "leagueId": "8090",
+          "season": 2025,
+          "country": "Australia",
+          "countryCode": "AU",
+          "stage": "Final",
+          "week": "1",
+          "kickoff": "2026-11-15T19:00:00.000Z",
+          "date": "Nov 15",
+          "time": "19:00"
+        },
+        "home": true,
+        "teamScore": 78,
+        "opponentScore": 85,
+        "opponent": "Valencia Basket",
+        "result": "L"
+      },
+      {
+        "match": {
+          "id": "4",
+          "homeTeam": "Real Madrid",
+          "awayTeam": "Barcelona",
+          "homeTeamId": "501",
+          "awayTeamId": "502",
+          "homeScore": 89,
+          "awayScore": 84,
+          "state": "Finished",
+          "status": "finished",
+          "overtime": false,
+          "periods": [],
+          "league": "Liga ACB",
+          "leagueId": "8090",
+          "season": 2025,
+          "country": "Australia",
+          "countryCode": "AU",
+          "stage": "Final",
+          "week": "1",
+          "kickoff": "2026-11-22T19:00:00.000Z",
+          "date": "Nov 22",
+          "time": "19:00"
+        },
+        "home": true,
+        "teamScore": 89,
+        "opponentScore": 84,
+        "opponent": "Barcelona",
+        "result": "W"
+      }
+    ],
+    "form": [
+      "W",
+      "W",
+      "L",
+      "W"
+    ],
+    "record": {
+      "wins": 3,
+      "losses": 1
+    },
+    "updatedAt": "2026-12-04T01:13:16.547Z",
+    "via": "snapshot"
+  }
+}
