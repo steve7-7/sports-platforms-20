@@ -1250,8 +1250,17 @@ export async function fetchBasketballMatches(
       env.VITE_SNAPSHOT_BRANCH,
       `basketball-matches-${params.date}`,
     );
-    if (snapshot?.matches?.length) {
-      return { ...(snapshot as BasketballMatchesResponse), source_: 'snapshot' };
+    // The mirror can hold either a finished response or the provider's raw
+    // rows, depending on who wrote it. Normalise instead of demanding a shape,
+    // otherwise a perfectly good capture is skipped and the page goes empty.
+    const built = buildBasketballMatches(snapshot, { date: params.date, timezone, via: 'snapshot' });
+    if (built.matches.length) {
+      return {
+        ...built,
+        source_: 'snapshot',
+        source: 'highlightly',
+        snapshot_: snapshotInfo(snapshot) as SnapshotInfo,
+      } as BasketballMatchesResult;
     }
   }
 
@@ -1599,8 +1608,14 @@ export async function fetchAmericanFootballMatches(
       env.VITE_SNAPSHOT_BRANCH,
       `american-football-matches-${params.date}`,
     );
-    if (snapshot?.matches?.length) {
-      return { ...(snapshot as AmericanFootballMatchesResponse), source_: 'snapshot' };
+    // Same as basketball: accept raw provider rows as well as a built payload.
+    const built = buildAmericanFootballMatches(snapshot, { date: params.date, timezone, via: 'snapshot' });
+    if (built.matches.length) {
+      return {
+        ...built,
+        source_: 'snapshot',
+        snapshot_: snapshotInfo(snapshot) as SnapshotInfo,
+      } as AmericanFootballMatchesResult;
     }
   }
 

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { BasketballMatch, BasketballResult, BasketballStandingsRow } from '@shared/sports-core';
 import {
@@ -8,13 +8,12 @@ import {
   useBasketballStandings,
 } from '@/hooks/useBasketball';
 import SnapshotBadge from '@/components/SnapshotBadge';
+import { localIsoDate, watchLocalDay } from '@/lib/live-freshness';
 import { BASKETBALL_LEAGUES } from '@shared/basketball-leagues';
 
 /* ------------------------------ helpers ------------------------------ */
 
-function isoDate(d: Date): string {
-  return d.toLocaleDateString('en-CA');
-}
+const isoDate = localIsoDate;
 
 function shiftDays(iso: string, delta: number): string {
   const d = new Date(`${iso}T12:00:00`);
@@ -246,8 +245,19 @@ const selectClass =
   'bg-[#0f172e] border border-[#1e2940] rounded-lg px-3 py-2 text-sm text-gray-200 hover:border-[#2e3a50] focus:border-[#00ff88] focus:outline-none max-w-[16rem]';
 
 export default function Basketball() {
-  const today = useMemo(() => isoDate(new Date()), []);
+  // A tab left open past midnight was pinned to the previous day; roll it over
+  // so "today" keeps meaning today and a finished game stops looking live.
+  const [today, setToday] = useState(() => isoDate(new Date()));
   const [date, setDate] = useState(today);
+
+  useEffect(() => {
+    return watchLocalDay((nextToday) => {
+      // Only follow the new day if the viewer was on the old "today"; someone
+      // browsing a past date should keep looking at it.
+      setDate((current) => (current === today ? nextToday : current));
+      setToday(nextToday);
+    });
+  }, [today]);
   const [country, setCountry] = useState('');
   const [leagueId, setLeagueId] = useState('');
   const [season, setSeason] = useState<number | null>(null);

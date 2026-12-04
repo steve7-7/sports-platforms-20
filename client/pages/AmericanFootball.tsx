@@ -1,15 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { AmericanFootballMatch, AmericanFootballStandingsRow } from '@shared/sports-core';
 import { NFL_LEAGUES, findNflLeague, type NflLeague } from '@shared/nfl-leagues';
 import { useAmericanFootballMatches, useAmericanFootballStandings } from '@/hooks/useAmericanFootball';
 import SnapshotBadge from '@/components/SnapshotBadge';
+import { localIsoDate, watchLocalDay } from '@/lib/live-freshness';
 
 /* ------------------------------ helpers ------------------------------ */
 
-function isoDate(d: Date): string {
-  return d.toLocaleDateString('en-CA');
-}
+const isoDate = localIsoDate;
 
 function shiftDays(iso: string, delta: number): string {
   const d = new Date(`${iso}T12:00:00`);
@@ -348,8 +347,19 @@ function leagueLabel(league: NflLeague | null): string {
 }
 
 export default function AmericanFootball() {
-  const today = useMemo(() => isoDate(new Date()), []);
+  // A tab left open past midnight was pinned to the previous day; roll it over
+  // so "today" keeps meaning today and a finished game stops looking live.
+  const [today, setToday] = useState(() => isoDate(new Date()));
   const [date, setDate] = useState(today);
+
+  useEffect(() => {
+    return watchLocalDay((nextToday) => {
+      // Only follow the new day if the viewer was on the old "today"; someone
+      // browsing a past date should keep looking at it.
+      setDate((current) => (current === today ? nextToday : current));
+      setToday(nextToday);
+    });
+  }, [today]);
   // Default to NFL Regular Season: the page is called NFL, and leaving the
   // picker on "all" would bury pro fixtures under a Saturday of college games.
   const [competitionId, setCompetitionId] = useState<string>('nfl-regular-season');

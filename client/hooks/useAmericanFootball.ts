@@ -4,6 +4,11 @@ import type {
   AmericanFootballStandingsGroup,
 } from '@shared/sports-core';
 import {
+  demoteStaleAmericanFootball,
+  snapshotIsStale,
+  watchLocalDay,
+} from '@/lib/live-freshness';
+import {
   SportsApiError,
   fetchAmericanFootballMatches,
   fetchAmericanFootballStandings,
@@ -76,8 +81,10 @@ export function useAmericanFootballMatches(
           season,
         });
         if (cancelled) return;
-        setMatches(payload.matches);
-        setLiveCount(payload.liveCount);
+        // See useBasketball: never replay a captured live clock as current.
+        const fresh = demoteStaleAmericanFootball(payload.matches, snapshotIsStale(snapshotInfo(payload)));
+        setMatches(fresh);
+        setLiveCount(fresh.filter((m) => m.status === 'live').length);
         setTimezone(payload.timezone ?? null);
         setUpdatedAt(payload.updatedAt ?? null);
         setSource(payload.source_);
