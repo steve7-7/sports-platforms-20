@@ -1,0 +1,57 @@
+{
+  "payload": {
+    "leagues": [
+      {
+        "id": "8090",
+        "name": "Liga ACB",
+        "logo": "https://cdn.highlightly.net/leagues/8090.png",
+        "country": {
+          "code": "ES",
+          "name": "Spain",
+          "logo": "https://cdn.highlightly.net/countries/es.png"
+        },
+        "countryCode": "ES",
+        "season": 2025,
+        "seasons": [
+          2025,
+          2024
+        ]
+      },
+      {
+        "id": "9001",
+        "name": "Euroleague",
+        "logo": "https://cdn.highlightly.net/leagues/9001.png",
+        "country": {
+          "code": "EU",
+          "name": "Europe"
+        },
+        "countryCode": "EU",
+        "season": 2025,
+        "seasons": [
+          2025,
+          2024
+        ]
+      },
+      {
+        "id": "7042",
+        "name": "NBA",
+        "logo": "https://cdn.highlightly.net/leagues/7042.png",
+        "country": {
+          "code": "US",
+          "name": "United States",
+          "logo": "https://cdn.highlightly.net/countries/us.png"
+        },
+        "countryCode": "US",
+        "season": 2025,
+        "seasons": [
+          2025
+        ]
+      }
+    ],
+    "total": 3,
+    "count": 3,
+    "limit": 100,
+    "offset": 0,
+    "via": "snapshot"
+  }
+}
