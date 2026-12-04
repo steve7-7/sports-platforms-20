@@ -8,6 +8,7 @@ import {
   useBasketballStandings,
 } from '@/hooks/useBasketball';
 import SnapshotBadge from '@/components/SnapshotBadge';
+import { BASKETBALL_LEAGUES } from '@shared/basketball-leagues';
 
 /* ------------------------------ helpers ------------------------------ */
 
@@ -297,7 +298,8 @@ export default function Basketball() {
             <div>
               <h1 className="text-4xl font-black">Basketball</h1>
               <p className="text-gray-400 text-sm mt-1">
-                Scoreboards with quarter breakdowns, plus league tables ranked by win percentage
+                Live basketball scores with quarter breakdowns, plus league tables ranked by
+                win percentage — NBA, EuroLeague, Liga ACB and leagues worldwide
               </p>
             </div>
             {liveCount > 0 && (
@@ -509,6 +511,50 @@ export default function Basketball() {
           </>
         )}
       </main>
+
+      {/*
+        Every league the page covers, stated in visible text.
+        The head tags and structured data list these too; repeating them here
+        means the words a crawler reads are words a visitor can actually see.
+        Leagues the provider returns are clickable, because those we can
+        actually filter to.
+      */}
+      <footer className="max-w-5xl mx-auto px-4 pb-10">
+        <section className="border-t border-[#1e2940] pt-6">
+          <h2 className="text-sm font-semibold text-gray-200 mb-3">Basketball leagues covered</h2>
+          <ul className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3 text-[12px] text-gray-400">
+            {BASKETBALL_LEAGUES.map((l) => {
+              const live = leagues.find((x) => x.id === l.providerId);
+              return (
+                <li key={l.id}>
+                  {live ? (
+                    <button
+                      type="button"
+                      onClick={() => onLeagueChange(live.id)}
+                      className={`text-left transition hover:text-[#00ff88] ${
+                        leagueId === live.id ? 'text-[#00ff88]' : ''
+                      }`}
+                    >
+                      {l.name}
+                      <span className="text-gray-600"> · {l.country}</span>
+                    </button>
+                  ) : (
+                    <span>
+                      {l.name}
+                      <span className="text-gray-600"> · {l.country}</span>
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <p className="text-[10px] text-gray-600 mt-4">
+            Leagues shown in the picker above are live on this page right now; the rest are listed
+            for reference and will become filterable as the data provider's coverage expands.
+            Scores refresh about once a minute.
+          </p>
+        </section>
+      </footer>
     </div>
   );
 }
