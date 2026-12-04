@@ -1,21 +1,13 @@
+# Deployment is handled by GitHub Actions (see .github/workflows/deploy-pages.yml).
+# This file only remains as a fallback so the SPA still resolves if the site is
+# ever hosted statically elsewhere. There is no serverless function: the browser
+# talks to the Supabase edge functions directly.
+
 [build]
 command = "npm run build:client"
-functions = "netlify/functions"
 publish = "dist/spa"
 
-
-[functions]
-external_node_modules = ["express"]
-node_bundler = "esbuild"
-[[redirects]]
-force = true
-from = "/api/*"
-status = 200
-to = "/.netlify/functions/api/:splat"
-
-# Safe to keep even though the site is no longer hosted on Netlify: without a
-# SPA fallback every deep link 404s. The /api/* rule must stay first, because
-# Netlify evaluates these in order.
+# Static hosting has no rewrites, so every deep link needs the app shell.
 [[redirects]]
 from = "/*"
 to = "/index.html"

@@ -152,7 +152,11 @@ const data: MyRouteResponse = await response.json();
 
 - **Standard**: `pnpm build`
 - **Binary**: Self-contained executables (Linux, macOS, Windows)
-- **Cloud Deployment**: Use either Netlify or Vercel via their MCP integrations for easy deployment. Both providers work well with this starter template.
+- **Cloud Deployment**: GitHub Actions builds and publishes to GitHub Pages
+  (`.github/workflows/deploy-pages.yml`). No Netlify or Vercel project is
+  required. GitHub Pages is static, so the Express server is dev-only: the
+  production browser must reach every feed through the Supabase edge functions
+  or the snapshot mirror, never through `/api/*`.
 
 ## Architecture Notes
 

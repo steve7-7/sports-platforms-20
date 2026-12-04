@@ -2,10 +2,11 @@ name: Deploy to GitHub Pages
 
 # Everything is built and published by GitHub: no Netlify, no Vercel.
 #
-# The site is a static SPA. The Express server in `server/` is only used by
-# `npm run dev` and by the Netlify function, so it is deliberately not built or
-# deployed here: GitHub Pages cannot run Node. In production the browser talks
-# to the Supabase edge functions and the snapshot mirror directly.
+# The site is a static SPA. The Express server in `server/` is used only by
+# `npm run dev`; it is deliberately not built or deployed here, because GitHub
+# Pages cannot run Node. In production the browser calls the Supabase edge
+# functions and the snapshot mirror directly, so every feed works with no
+# server of our own.
 
 on:
   push:

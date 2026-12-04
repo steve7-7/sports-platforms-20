@@ -24,6 +24,11 @@ import {
   buildBasketballMatches,
   buildBasketballStandings,
   buildBasketballTeam,
+  buildMomentum,
+  buildPlayerResponse,
+  parsePlayerSearch,
+  parseRecentResults,
+  extractStatisticsSides,
   mapBasketballCountries,
   zonesForTable,
   buildLiveMatchesResponse,
@@ -45,6 +50,9 @@ import {
   type BasketballMatchesResponse,
   type BasketballStandingsResponse,
   type BasketballTeamResponse,
+  type MatchEvent,
+  type MatchStatRow,
+  type RecentResult,
   type PlayerSearchResponse,
 } from '@shared/sports-core';
 
@@ -113,6 +121,10 @@ function looksRateLimited(payload: any): boolean {
   return (
     payload?.code === 'UPSTREAM_RATE_LIMITED' ||
     payload?.upstreamStatus === 429 ||
+    // A 429 from the relay can carry an empty body, so the HTTP status is the
+    // only signal. Without this the UI reported a generic failure instead of
+    // the actual exhausted-quota cause.
+    payload?.status === 429 ||
     /rate limit|daily request limits|quota/i.test(String(payload?.error ?? payload?.message ?? ''))
   );
 }
@@ -132,7 +144,10 @@ function upstreamFailure(serverPayload: any, relayPayload: any, fallback: string
     });
   }
 
-  const raw = String(serverPayload?.error || serverPayload?.message || fallback);
+  const rawServer = String(serverPayload?.error ?? serverPayload?.message ?? '');
+  // A bare status ("HTTP 404") is an implementation detail, not a message for
+  // a reader; fall back to the caller's description instead.
+  const raw = !rawServer || /^HTTP \d{3}$/.test(rawServer) ? fallback : rawServer;
   const code = serverPayload?.code || undefined;
 
   if (/not configured|api key/i.test(raw)) {
@@ -143,6 +158,28 @@ function upstreamFailure(serverPayload: any, relayPayload: any, fallback: string
   }
 
   return new SportsApiError(raw, { code, status: serverPayload?.upstreamStatus });
+}
+
+/**
+ * Player search and profiles live in their own edge function, keyed by `route`
+ * (`players` for a search, `player` for one profile).
+ */
+export function playerRelayUrl(params: Record<string, string>): string | null {
+  const base = env.VITE_SUPABASE_URL?.replace(/\/+$/, '');
+  const fn = env.VITE_SUPABASE_PLAYERS_RELAY || 'sports-players';
+  if (!base) return null;
+  const search = new URLSearchParams(params);
+  return `${base}/functions/v1/${fn}?${search.toString()}`;
+}
+
+/** Momentum inputs (recent form, head-to-head) live in their own function. */
+export function momentumRelayUrl(route: string, params: Record<string, string> = {}): string | null {
+  const base = env.VITE_SUPABASE_URL?.replace(/\/+$/, '');
+  const fn = env.VITE_SUPABASE_MOMENTUM_RELAY || 'sports-momentum';
+  if (!base) return null;
+  const search = new URLSearchParams(params);
+  search.set('route', route);
+  return `${base}/functions/v1/${fn}?${search.toString()}`;
 }
 
 export function isRelayConfigured(): boolean {
@@ -349,6 +386,7 @@ export async function fetchLeagues(params: { limit?: number; offset?: number } =
 }> {
   const { limit = 50, offset = 0 } = params;
   const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  let relayFailure: any = null;
 
   const server = await fetchJson(`/api/leagues?${query}`, SERVER_TIMEOUT_MS);
   if (server.ok) {
@@ -360,6 +398,7 @@ export async function fetchLeagues(params: { limit?: number; offset?: number } =
   const relay = relayUrl('leagues', { limit: String(limit), offset: String(offset) });
   if (relay) {
     const relayRes = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!relayRes.ok) relayFailure = { status: relayRes.status, ...(relayRes.data ?? {}) };
     if (relayRes.ok && relayRes.data) {
       const data = relayRes.data as LeaguesResponse;
       return {
@@ -386,7 +425,7 @@ export async function fetchLeagues(params: { limit?: number; offset?: number } =
     }
   }
 
-  throw new Error(server.data?.error || server.error || 'Failed to fetch leagues');
+  throw upstreamFailure(server.data, relayFailure, 'Football leagues are unavailable right now');
 }
 
 export interface StandingsResult {
@@ -453,6 +492,7 @@ export async function fetchStandings(leagueId: string, season: number | string):
 
 /** Confirmed lineups: formations, starting XI and bench for both teams. */
 export async function fetchLineups(matchId: string): Promise<LineupsResponse & { source_: DataSource }> {
+  let relayFailure: any = null;
   const server = await fetchJson(`/api/matches/${encodeURIComponent(matchId)}/lineups`, SERVER_TIMEOUT_MS);
   if (server.ok && server.data && (server.data.home || server.data.away)) {
     return { ...(server.data as LineupsResponse), source_: 'server' };
@@ -461,6 +501,7 @@ export async function fetchLineups(matchId: string): Promise<LineupsResponse & {
   const matchRelay = matchRelayUrl(matchId, 'lineups');
   if (matchRelay) {
     const res = await fetchJson(matchRelay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
     if (res.ok && res.data && (res.data.home || res.data.away)) {
       return { ...(res.data as LineupsResponse), source_: 'relay' };
     }
@@ -469,6 +510,7 @@ export async function fetchLineups(matchId: string): Promise<LineupsResponse & {
   const relay = relayUrl('lineups', { matchId });
   if (relay) {
     const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
     if (res.ok && res.data && (res.data.home || res.data.away)) {
       return { ...(res.data as LineupsResponse), source_: 'relay' };
     }
@@ -484,7 +526,7 @@ export async function fetchLineups(matchId: string): Promise<LineupsResponse & {
     return { ...(snapshot as LineupsResponse), source_: 'snapshot' };
   }
 
-  throw new Error(server.data?.error || server.error || 'Lineups are not published for this match yet');
+  throw upstreamFailure(server.data, relayFailure, 'Lineups are not published for this match yet');
 }
 
 /** Probe both legs and report which one can currently reach live events. */
@@ -536,6 +578,15 @@ export async function checkSportsHealth(timezone = 'UTC'): Promise<{
  * sports-relay so event feeds keep working even where only this function is
  * reachable, and so the live-scores relay stays untouched.
  */
+/**
+ * Match-scoped feeds, routed to the function that actually serves them.
+ *
+ * `sports-match` handles detail, events and lineups. Statistics and box score
+ * live in `sports-stats-v2` and are keyed by `route`, so sending them here
+ * would hit a function that ignores the route and answers with match detail —
+ * the payload then fails the caller's shape check and the feed silently
+ * degrades even though it worked.
+ */
 function matchRelayUrl(
   matchId: string,
   route: 'match' | 'events' | 'lineups' | 'statistics' | 'box-score',
@@ -544,6 +595,13 @@ function matchRelayUrl(
   const base = env.VITE_SUPABASE_URL?.replace(/\/+$/, '');
   if (!base) return null;
   const search = new URLSearchParams({ matchId, ...params });
+
+  if (route === 'statistics' || route === 'box-score') {
+    const statsFn = env.VITE_SUPABASE_STATS_RELAY || 'sports-stats-v2';
+    search.set('route', route);
+    return `${base}/functions/v1/${statsFn}?${search.toString()}`;
+  }
+
   if (route !== 'match') search.set('route', route);
   return `${base}/functions/v1/${env.VITE_SUPABASE_MATCH_RELAY || 'sports-match'}?${search.toString()}`;
 }
@@ -678,6 +736,7 @@ export async function fetchMatchEvents(
   matchId: string,
   options: { timezone?: string } = {},
 ): Promise<{ events: MatchDetailResponse['events']; summary: MatchDetailResponse['summary']; via: string }> {
+  let relayFailure: any = null;
   const timezone = options.timezone || 'UTC';
   const query = new URLSearchParams({ timezone });
 
@@ -689,6 +748,7 @@ export async function fetchMatchEvents(
   const matchRelay = matchRelayUrl(matchId, 'events', { timezone });
   if (matchRelay) {
     const matchRelayRes = await fetchJson(matchRelay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!matchRelayRes.ok) relayFailure = { status: matchRelayRes.status, ...(matchRelayRes.data ?? {}) };
     if (matchRelayRes.ok && Array.isArray(matchRelayRes.data?.events)) {
       return matchRelayRes.data;
     }
@@ -697,6 +757,7 @@ export async function fetchMatchEvents(
   const relay = relayUrl('events', { matchId, timezone });
   if (relay) {
     const relayRes = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!relayRes.ok) relayFailure = { status: relayRes.status, ...(relayRes.data ?? {}) };
     if (relayRes.ok && Array.isArray(relayRes.data?.events)) {
       return relayRes.data;
     }
@@ -712,7 +773,7 @@ export async function fetchMatchEvents(
     return eventsSnapshot;
   }
 
-  throw new Error(server.data?.error || server.error || 'Event feed unavailable');
+  throw upstreamFailure(server.data, relayFailure, 'The event feed is unavailable right now');
 }
 
 
@@ -720,6 +781,7 @@ export async function fetchMatchEvents(
 export async function fetchMatchStatistics(
   matchId: string,
 ): Promise<MatchStatisticsResponse & { source_: DataSource }> {
+  let relayFailure: any = null;
   const server = await fetchJson(`/api/matches/${encodeURIComponent(matchId)}/statistics`, SERVER_TIMEOUT_MS);
   if (server.ok && Array.isArray(server.data?.rows) && server.data.rows.length) {
     return { ...(server.data as MatchStatisticsResponse), source_: 'server' };
@@ -728,6 +790,7 @@ export async function fetchMatchStatistics(
   const matchRelay = matchRelayUrl(matchId, 'statistics');
   if (matchRelay) {
     const res = await fetchJson(matchRelay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
     if (res.ok && Array.isArray(res.data?.rows) && res.data.rows.length) {
       return { ...(res.data as MatchStatisticsResponse), source_: 'relay' };
     }
@@ -736,6 +799,7 @@ export async function fetchMatchStatistics(
   const relay = relayUrl('statistics', { matchId });
   if (relay) {
     const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
     if (res.ok && Array.isArray(res.data?.rows) && res.data.rows.length) {
       return { ...(res.data as MatchStatisticsResponse), source_: 'relay' };
     }
@@ -753,13 +817,14 @@ export async function fetchMatchStatistics(
     if (rebuilt?.rows.length) return { ...rebuilt, source_: 'snapshot' };
   }
 
-  throw new Error(server.data?.error || server.error || 'Match statistics are not available yet');
+  throw upstreamFailure(server.data, relayFailure, 'Match statistics are not available yet');
 }
 
 /** Per-player box score for both teams. */
 export async function fetchBoxScore(
   matchId: string,
 ): Promise<BoxScoreResponse & { source_: DataSource }> {
+  let relayFailure: any = null;
   const server = await fetchJson(`/api/matches/${encodeURIComponent(matchId)}/box-score`, SERVER_TIMEOUT_MS);
   if (server.ok && (server.data?.home || server.data?.away)) {
     return { ...(server.data as BoxScoreResponse), source_: 'server' };
@@ -768,6 +833,7 @@ export async function fetchBoxScore(
   const matchRelay = matchRelayUrl(matchId, 'box-score');
   if (matchRelay) {
     const res = await fetchJson(matchRelay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
     if (res.ok && (res.data?.home || res.data?.away)) {
       return { ...(res.data as BoxScoreResponse), source_: 'relay' };
     }
@@ -776,6 +842,7 @@ export async function fetchBoxScore(
   const relay = relayUrl('box-score', { matchId });
   if (relay) {
     const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
     if (res.ok && (res.data?.home || res.data?.away)) {
       return { ...(res.data as BoxScoreResponse), source_: 'relay' };
     }
@@ -792,7 +859,7 @@ export async function fetchBoxScore(
     if (rebuilt && (rebuilt.home || rebuilt.away)) return { ...rebuilt, source_: 'snapshot' };
   }
 
-  throw new Error(server.data?.error || server.error || 'Player box score is not available yet');
+  throw upstreamFailure(server.data, relayFailure, 'Player box score is not available yet');
 }
 
 /**
@@ -820,7 +887,92 @@ export async function fetchMomentum(
     return { ...(snapshot as MomentumResponse), source_: 'snapshot' };
   }
 
-  throw new Error(server.data?.error || server.error || 'Momentum is not available yet');
+  // Static hosts have no server to compute momentum, and a snapshot only
+  // exists for matches a server has already seen. Everything momentum needs is
+  // reachable from the browser, so recompute it here with the same shared
+  // builder the server uses — a derived reading, never a fabricated one.
+  const derived = await deriveMomentumInBrowser(matchId);
+  if (derived) return derived;
+
+  throw upstreamFailure(server.data, null, 'Momentum is not available for this match yet');
+}
+
+/**
+ * Rebuild momentum without a server.
+ *
+ * Team identities come from the statistics snapshot (the one feed that
+ * reliably carries both team ids), form and head-to-head from the momentum
+ * relay, and in-game rows plus events from whatever is mirrored. Returns null
+ * when there is nothing to average, rather than inventing a 50/50 reading.
+ */
+async function deriveMomentumInBrowser(matchId: string): Promise<(MomentumResponse & { source_: DataSource }) | null> {
+  const statsSnapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `statistics-${matchId}`,
+  );
+
+  const sides = extractStatisticsSides(statsSnapshot);
+  const homeTeam = sides[0]?.team?.name;
+  const awayTeam = sides[1]?.team?.name;
+  if (!homeTeam || !awayTeam) return null;
+
+  const homeTeamId = sides[0]?.team?.id != null ? String(sides[0].team.id) : undefined;
+  const awayTeamId = sides[1]?.team?.id != null ? String(sides[1].team.id) : undefined;
+
+  const [homeRecent, awayRecent, headToHead, eventsSnapshot] = await Promise.all([
+    homeTeamId ? loadRelayRecent('last-five-games', { teamId: homeTeamId }) : Promise.resolve([]),
+    awayTeamId ? loadRelayRecent('last-five-games', { teamId: awayTeamId }) : Promise.resolve([]),
+    homeTeamId && awayTeamId
+      ? loadRelayRecent('head-2-head', { teamIdOne: homeTeamId, teamIdTwo: awayTeamId })
+      : Promise.resolve([]),
+    readSnapshotFile(
+      env.VITE_SNAPSHOT_BASE,
+      env.VITE_SNAPSHOT_REPO,
+      env.VITE_SNAPSHOT_BRANCH,
+      `events-${matchId}`,
+    ),
+  ]);
+
+  if (!homeRecent.length && !awayRecent.length && !headToHead.length) return null;
+
+  const eventObj = eventsSnapshot as { events?: MatchEvent[] } | MatchEvent[] | null;
+  const events: MatchEvent[] = Array.isArray(eventObj)
+    ? eventObj
+    : Array.isArray(eventObj?.events)
+      ? eventObj.events
+      : [];
+
+  const statistics: MatchStatRow[] = buildMatchStatistics(matchId, statsSnapshot, { via: 'snapshot' })?.rows ?? [];
+
+  const payload = buildMomentum({
+    matchId,
+    homeTeam,
+    awayTeam,
+    homeTeamId,
+    awayTeamId,
+    homeRecent,
+    awayRecent,
+    headToHead,
+    statistics,
+    events,
+    via: 'derived-browser',
+  });
+
+  return { ...payload, source_: 'relay' };
+}
+
+/** Recent results or head-to-head straight from the momentum relay. */
+async function loadRelayRecent(
+  route: 'last-five-games' | 'head-2-head',
+  params: Record<string, string>,
+): Promise<RecentResult[]> {
+  const url = momentumRelayUrl(route, params);
+  if (!url) return [];
+  const res = await fetchJson(url, RELAY_TIMEOUT_MS, relayHeaders());
+  if (!res.ok || !res.data) return [];
+  return parseRecentResults(res.data);
 }
 
 /**
@@ -837,7 +989,19 @@ export async function searchPlayers(query: string): Promise<PlayerSearchResponse
     return { ...(server.data as PlayerSearchResponse), source_: 'server' };
   }
 
-  throw new Error(server.data?.error || server.error || `No players matched "${query}"`);
+  // Static hosts (GitHub Pages) have no /api, so the relay is the only path.
+  let relayFailure: any = null;
+  const relay = playerRelayUrl({ route: 'players', name: query, limit: '25' });
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
+    if (res.ok && res.data) {
+      const parsed = parsePlayerSearch(res.data, query);
+      if (parsed.players.length) return { ...parsed, source_: 'relay' };
+    }
+  }
+
+  throw upstreamFailure(server.data ?? relayFailure, relayFailure, `No players matched "${query}"`);
 }
 
 /**
@@ -855,6 +1019,24 @@ export async function fetchPlayer(
     return { ...(server.data as PlayerResponse), source_: 'server' };
   }
 
+  // The relay returns { summary, statistics } — the same two provider routes
+  // the server merges — so the shared builder does the join here instead.
+  let relayFailure: any = null;
+  const relay = playerRelayUrl({ route: 'player', playerId });
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
+    if (res.ok && res.data) {
+      const built = buildPlayerResponse(
+        playerId,
+        (res.data as { summary?: unknown }).summary ?? null,
+        (res.data as { statistics?: unknown }).statistics ?? null,
+        { via: 'relay' },
+      );
+      if (built) return { ...built, source_: 'relay' };
+    }
+  }
+
   const snapshot = await readSnapshotFile(
     env.VITE_SNAPSHOT_BASE,
     env.VITE_SNAPSHOT_REPO,
@@ -865,7 +1047,7 @@ export async function fetchPlayer(
     return { ...(snapshot as PlayerResponse), source_: 'snapshot' };
   }
 
-  throw new Error(server.data?.error || server.error || 'This player profile is not available yet');
+  throw upstreamFailure(server.data, relayFailure, 'This player profile is not available yet');
 }
 
 /* ------------------------------------------------------------------ */
@@ -911,7 +1093,7 @@ export async function fetchBasketballMatches(
   const relay = basketballRelayUrl('basketball-matches', relayParams);
   if (relay) {
     const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
-    if (!res.ok) relayFailure = res.data;
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
     if (res.ok && res.data) {
       // The relay returns the raw provider rows; normalise in one place.
       const built = buildBasketballMatches(res.data, {
@@ -965,7 +1147,7 @@ export async function fetchBasketballLeagues(
   const relay = basketballRelayUrl('basketball-leagues', relayParams);
   if (relay) {
     const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
-    if (!res.ok) relayFailure = res.data;
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
     if (res.ok && res.data) {
       const built = buildBasketballLeagues(res.data, { limit, offset, via: 'relay' });
       if (built.leagues.length) return { ...built, source_: 'relay' };
@@ -1005,7 +1187,7 @@ export async function fetchBasketballStandings(
   const relay = basketballRelayUrl('basketball-standings', { leagueId, season: String(season) });
   if (relay) {
     const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
-    if (!res.ok) relayFailure = res.data;
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
     if (res.ok && res.data) {
       const built = buildBasketballStandings(leagueId, String(season), res.data, { via: 'relay' });
       if (built.groups.length) return { ...built, source_: 'relay' };
@@ -1040,7 +1222,7 @@ export async function fetchBasketballCountries(): Promise<BasketballCountriesRes
   const relay = basketballRelayUrl('basketball-countries');
   if (relay) {
     const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
-    if (!res.ok) relayFailure = res.data;
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
     if (res.ok && res.data) {
       const countries = mapBasketballCountries(res.data);
       if (countries.length) return { countries, source_: 'relay' };
@@ -1086,7 +1268,7 @@ export async function fetchBasketballMatchDetail(
   const relay = basketballRelayUrl('basketball-match', { matchId });
   if (relay) {
     const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
-    if (!res.ok) relayFailure = res.data;
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
     if (res.ok && res.data) {
       const built = buildBasketballMatchDetail(matchId, res.data, { timezone, via: 'relay' });
       if (built) return { ...built, source_: 'relay' };
@@ -1122,7 +1304,7 @@ export async function fetchBasketballForm(teamId: string, timezone?: string): Pr
   const relay = basketballRelayUrl('basketball-last-five', { teamId });
   if (relay) {
     const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
-    if (!res.ok) relayFailure = res.data;
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
     if (res.ok && res.data) {
       return { ...buildBasketballForm(teamId, res.data, { timezone, via: 'relay' }), source_: 'relay' };
     }
@@ -1159,7 +1341,7 @@ export async function fetchBasketballHeadToHead(
   const relay = basketballRelayUrl('basketball-head-to-head', { teamOne, teamTwo });
   if (relay) {
     const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
-    if (!res.ok) relayFailure = res.data;
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
     if (res.ok && res.data) {
       return { ...buildBasketballHeadToHead(teamOne, teamTwo, res.data, { via: 'relay' }), source_: 'relay' };
     }
@@ -1195,7 +1377,7 @@ export async function fetchBasketballTeam(teamId: string, fromDate?: string): Pr
   const relay = basketballRelayUrl('basketball-team-stats', fromDate ? { teamId, fromDate } : { teamId });
   if (relay) {
     const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
-    if (!res.ok) relayFailure = res.data;
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
     if (res.ok && res.data) {
       const built = buildBasketballTeam(teamId, res.data, { via: 'relay' });
       if (built.seasons.length) return { ...built, source_: 'relay' };
