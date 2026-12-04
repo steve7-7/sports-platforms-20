@@ -98,6 +98,7 @@ export default function Index() {
               <a href="#" className="hover:text-[#00ff88] transition">Leagues</a>
               <a href="#" className="hover:text-[#00ff88] transition">News</a>
               <a href="#" className="hover:text-[#00ff88] transition">Teams</a>
+              <a href="/players" className="hover:text-[#00ff88] transition">Players</a>
               <a href="/movies" className="hover:text-[#00ff88] transition">Movies</a>
             </nav>
             <div className="flex items-center gap-4">

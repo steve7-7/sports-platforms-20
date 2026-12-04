@@ -28,6 +28,8 @@ import {
   type MatchDetailResponse,
   type MatchStatisticsResponse,
   type MomentumResponse,
+  type PlayerResponse,
+  type PlayerSearchResponse,
 } from '@shared/sports-core';
 
 const RELAY_TIMEOUT_MS = 15000;
@@ -706,4 +708,49 @@ export async function fetchMomentum(
   }
 
   throw new Error(server.data?.error || server.error || 'Momentum is not available yet');
+}
+
+/**
+ * Player name search. This is the only way into player data: the provider
+ * addresses everything else by numeric id.
+ *
+ * No snapshot leg — a search that silently served a stale list would be worse
+ * than an honest "unavailable".
+ */
+export async function searchPlayers(query: string): Promise<PlayerSearchResponse & { source_: DataSource }> {
+  const params = new URLSearchParams({ name: query });
+  const server = await fetchJson(`/api/players?${params}`, SERVER_TIMEOUT_MS);
+  if (server.ok && server.data && Array.isArray(server.data?.players)) {
+    return { ...(server.data as PlayerSearchResponse), source_: 'server' };
+  }
+
+  throw new Error(server.data?.error || server.error || `No players matched "${query}"`);
+}
+
+/**
+ * Full player page: profile, season statistics, career totals, transfers.
+ *
+ * The server merges the provider's summary and statistics routes into one
+ * payload. Falls back to a snapshot file so a profile already seen still
+ * renders while the provider quota is exhausted.
+ */
+export async function fetchPlayer(
+  playerId: string,
+): Promise<PlayerResponse & { source_: DataSource }> {
+  const server = await fetchJson(`/api/players/${encodeURIComponent(playerId)}`, SERVER_TIMEOUT_MS);
+  if (server.ok && server.data && (server.data as PlayerResponse).id) {
+    return { ...(server.data as PlayerResponse), source_: 'server' };
+  }
+
+  const snapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `player-${playerId}`,
+  );
+  if (snapshot && (snapshot as PlayerResponse).id) {
+    return { ...(snapshot as PlayerResponse), source_: 'snapshot' };
+  }
+
+  throw new Error(server.data?.error || server.error || 'This player profile is not available yet');
 }

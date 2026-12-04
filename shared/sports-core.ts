@@ -2005,3 +2005,351 @@ export function buildMomentum(inputs: MomentumInputs): MomentumResponse {
 function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
+
+/* ------------------------------------------------------------------ */
+/* Players                                                             */
+/* ------------------------------------------------------------------ */
+
+/** One row of the provider's player search: ids come from here, nothing else. */
+export interface PlayerSearchHit {
+  id: string;
+  name: string;
+  fullName?: string;
+  logo?: string;
+}
+
+export interface PlayerSearchResponse {
+  query?: string;
+  players: PlayerSearchHit[];
+  total?: number;
+  via?: string;
+}
+
+export interface PlayerProfile {
+  fullName?: string;
+  birthDate?: string;
+  birthPlace?: string;
+  citizenship?: string;
+  height?: string;
+  foot?: string;
+  positionMain?: string;
+  positionSecondary?: string;
+  club?: string;
+  joinedAt?: string;
+  contractExpiry?: string;
+  latestContractExtension?: string;
+}
+
+export interface PlayerTransfer {
+  to: string;
+  from: string;
+  type: string;
+  season?: string;
+  transferDate?: string;
+  fee?: string;
+  marketValue?: string;
+}
+
+export interface PlayerMarketValue {
+  recordedDate?: string;
+  club?: string;
+  value?: number;
+  age?: number;
+  currency?: string;
+}
+
+export interface PlayerInjury {
+  reason?: string;
+  season?: string;
+  fromDate?: string;
+  toDate?: string;
+  missedGames?: number;
+  absentDurationInDays?: number;
+}
+
+export interface PlayerSeasonRow {
+  club: string;
+  type?: string;
+  league?: string;
+  season?: string;
+  goals: number;
+  assists: number;
+  ownGoals: number;
+  redCards: number;
+  cleanSheets: number;
+  gamesPlayed: number;
+  yellowCards: number;
+  goalsConceded: number;
+  minutesPlayed: number;
+  substitutedIn: number;
+  substitutedOut: number;
+  penaltiesScored: number;
+  secondYellowCards: number;
+}
+
+export interface PlayerCareerRow extends Omit<PlayerSeasonRow, "type" | "league" | "season"> {}
+
+/** Season totals across every competition in the feed. */
+export interface PlayerTotals {
+  goals: number;
+  assists: number;
+  gamesPlayed: number;
+  minutesPlayed: number;
+  yellowCards: number;
+  redCards: number;
+  cleanSheets: number;
+  penaltiesScored: number;
+  ownGoals: number;
+}
+
+export interface PlayerResponse {
+  id: string;
+  name: string;
+  fullName?: string;
+  logo?: string;
+  profile?: PlayerProfile;
+  transfers: PlayerTransfer[];
+  marketValue: PlayerMarketValue[];
+  injuries: PlayerInjury[];
+  /** Season-by-season, competition-by-competition. */
+  seasons: PlayerSeasonRow[];
+  /** One row per club, career to date. */
+  career: PlayerCareerRow[];
+  totals?: PlayerTotals;
+  updatedAt: string;
+  via?: string;
+}
+
+function num(value: unknown, fallback = 0): number {
+  const n = typeof value === "number" ? value : Number.parseFloat(String(value ?? ""));
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function str(value: unknown): string | undefined {
+  if (value == null) return undefined;
+  const s = String(value).trim();
+  return s.length ? s : undefined;
+}
+
+/** Provider returns this endpoint either wrapped in `{data}` or bare. */
+function rowsOf(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === "object") {
+    const data = (raw as { data?: unknown }).data;
+    if (Array.isArray(data)) return data;
+  }
+  return [];
+}
+
+export function parsePlayerSearch(raw: unknown, query?: string): PlayerSearchResponse {
+  const players: PlayerSearchHit[] = [];
+  for (const row of rowsOf(raw)) {
+    if (!row || typeof row !== "object") continue;
+    const r = row as Record<string, unknown>;
+    if (r.id == null) continue;
+    const name = str(r.name) ?? str(r.fullName);
+    if (!name) continue;
+    players.push({
+      id: String(r.id),
+      name,
+      fullName: str(r.fullName),
+      logo: str(r.logo),
+    });
+  }
+
+  const wrapped = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  const pagination = (wrapped?.pagination ?? null) as { totalCount?: unknown } | null;
+
+  return {
+    query,
+    players,
+    total: pagination && pagination.totalCount != null ? num(pagination.totalCount) : players.length,
+  };
+}
+
+function parseTransfer(row: Record<string, unknown>): PlayerTransfer | null {
+  const to = str(row.to);
+  const from = str(row.from);
+  if (!to || !from) return null;
+  return {
+    to,
+    from,
+    type: str(row.type) ?? "transfer",
+    season: str(row.season),
+    transferDate: str(row.transferDate),
+    fee: str(row.fee),
+    marketValue: str(row.marketValue),
+  };
+}
+
+function parseSeasonRow(row: Record<string, unknown>): PlayerSeasonRow | null {
+  const club = str(row.club);
+  if (!club) return null;
+  return {
+    club,
+    type: str(row.type),
+    league: str(row.league),
+    season: str(row.season),
+    goals: num(row.goals),
+    assists: num(row.assists),
+    ownGoals: num(row.ownGoals),
+    redCards: num(row.redCards),
+    cleanSheets: num(row.cleanSheets),
+    gamesPlayed: num(row.gamesPlayed),
+    yellowCards: num(row.yellowCards),
+    goalsConceded: num(row.goalsConceded),
+    minutesPlayed: num(row.minutesPlayed),
+    substitutedIn: num(row.substitutedIn),
+    substitutedOut: num(row.substitutedOut),
+    penaltiesScored: num(row.penaltiesScored),
+    secondYellowCards: num(row.secondYellowCards),
+  };
+}
+
+/**
+ * Sum the season rows into career totals. Kept separate from the per-club
+ * rows because a player can appear for two clubs in one season (loan), and
+ * summing clubs is the only way to total a career correctly.
+ */
+function sumTotals(seasons: PlayerSeasonRow[]): PlayerTotals | undefined {
+  if (!seasons.length) return undefined;
+  return seasons.reduce<PlayerTotals>(
+    (acc, r) => ({
+      goals: acc.goals + r.goals,
+      assists: acc.assists + r.assists,
+      gamesPlayed: acc.gamesPlayed + r.gamesPlayed,
+      minutesPlayed: acc.minutesPlayed + r.minutesPlayed,
+      yellowCards: acc.yellowCards + r.yellowCards,
+      redCards: acc.redCards + r.redCards,
+      cleanSheets: acc.cleanSheets + r.cleanSheets,
+      penaltiesScored: acc.penaltiesScored + r.penaltiesScored,
+      ownGoals: acc.ownGoals + r.ownGoals,
+    }),
+    {
+      goals: 0,
+      assists: 0,
+      gamesPlayed: 0,
+      minutesPlayed: 0,
+      yellowCards: 0,
+      redCards: 0,
+      cleanSheets: 0,
+      penaltiesScored: 0,
+      ownGoals: 0,
+    },
+  );
+}
+
+/**
+ * The summary (profile/transfers/market value/injuries) and the statistics
+ * (seasons/per club) are two different provider routes. Merge both into one
+ * payload so the page makes a single request.
+ */
+/**
+ * The detail routes answer with an array, but the provider has been seen to
+ * return the object on its own. Accept both rather than rendering a blank page.
+ */
+function firstObject(raw: unknown): Record<string, unknown> | null {
+  const row = rowsOf(raw)[0];
+  if (row && typeof row === "object" && !Array.isArray(row)) return row as Record<string, unknown>;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    // A bare payload is only usable if it looks like the thing we asked for.
+    if (!Array.isArray(obj.data) && (obj.profile || obj.perCompetition || obj.id != null)) return obj;
+  }
+  return null;
+}
+
+export function buildPlayerResponse(
+  id: string,
+  summaryRaw: unknown,
+  statsRaw: unknown,
+  options: { via?: string } = {},
+): PlayerResponse | null {
+  const summary = firstObject(summaryRaw);
+  const stats = firstObject(statsRaw);
+
+  if (!summary && !stats) return null;
+
+  const profileRaw = (summary?.profile ?? null) as Record<string, unknown> | null;
+  const positionRaw = (profileRaw?.position ?? null) as Record<string, unknown> | null;
+  const clubRaw = (profileRaw?.club ?? null) as Record<string, unknown> | null;
+
+  const profile: PlayerProfile | undefined = profileRaw
+    ? {
+        fullName: str(profileRaw.fullName),
+        birthDate: str(profileRaw.birthDate),
+        birthPlace: str(profileRaw.birthPlace),
+        citizenship: str(profileRaw.citizenship),
+        height: str(profileRaw.height),
+        foot: str(profileRaw.foot),
+        positionMain: str(positionRaw?.main),
+        positionSecondary: str(positionRaw?.secondary),
+        club: str(clubRaw?.current),
+        joinedAt: str(clubRaw?.joinedAt),
+        contractExpiry: str(clubRaw?.contractExpiry),
+        latestContractExtension: str(clubRaw?.latestContractExtension),
+      }
+    : undefined;
+
+  const transfers = Array.isArray(summary?.transfers)
+    ? (summary!.transfers as unknown[])
+        .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === "object")
+        .map(parseTransfer)
+        .filter((t): t is PlayerTransfer => Boolean(t))
+    : [];
+
+  const marketValue = Array.isArray(summary?.marketValue)
+    ? (summary!.marketValue as unknown[])
+        .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === "object")
+        .map((r) => ({
+          recordedDate: str(r.recordedDate),
+          club: str(r.club),
+          value: r.value != null ? num(r.value) : undefined,
+          age: r.age != null ? num(r.age) : undefined,
+          currency: str(r.currency),
+        }))
+    : [];
+
+  const injuries = Array.isArray(summary?.injuries)
+    ? (summary!.injuries as unknown[])
+        .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === "object")
+        .map((r) => ({
+          reason: str(r.reason),
+          season: str(r.season),
+          fromDate: str(r.fromDate),
+          toDate: str(r.toDate),
+          missedGames: r.missedGames != null ? num(r.missedGames) : undefined,
+          absentDurationInDays: r.absentDurationInDays != null ? num(r.absentDurationInDays) : undefined,
+        }))
+    : [];
+
+  const seasons = Array.isArray(stats?.perCompetition)
+    ? (stats!.perCompetition as unknown[])
+        .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === "object")
+        .map(parseSeasonRow)
+        .filter((r): r is PlayerSeasonRow => Boolean(r))
+    : [];
+
+  const career = Array.isArray(stats?.perClub)
+    ? (stats!.perClub as unknown[])
+        .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === "object")
+        .map(parseSeasonRow)
+        .filter((r): r is PlayerSeasonRow => Boolean(r))
+    : [];
+
+  return {
+    id,
+    name: str(summary?.name) ?? str(stats?.name) ?? `Player ${id}`,
+    fullName: str(summary?.fullName) ?? str(stats?.fullName),
+    logo: str(summary?.logo) ?? str(stats?.logo),
+    profile,
+    transfers,
+    marketValue,
+    injuries,
+    seasons,
+    career,
+    totals: sumTotals(seasons),
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
+}

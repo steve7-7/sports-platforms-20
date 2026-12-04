@@ -113,13 +113,18 @@ export async function fetchViaRelay<T>(
   // Momentum's inputs (recent form, head-to-head) live in their own function
   // for the same reason; `sports-relay` only knows the live-scores paths.
   const momentumRoute = route === "last-five-games" || route === "head-2-head";
+  // Player search and detail live together; both are addressed by id or name
+  // and neither belongs in the live-scores relay.
+  const playersRoute = route === "players" || route === "player";
   const fn = dedicated
     ? process.env.SUPABASE_MATCH_RELAY_FUNCTION || process.env.VITE_SUPABASE_MATCH_RELAY || "sports-match"
     : statsRoute
       ? process.env.SUPABASE_STATS_RELAY_FUNCTION || "sports-stats-v2"
       : momentumRoute
         ? process.env.SUPABASE_MOMENTUM_RELAY_FUNCTION || "sports-momentum"
-        : process.env.SUPABASE_RELAY_FUNCTION || process.env.VITE_SUPABASE_RELAY || "sports-relay";
+        : playersRoute
+          ? process.env.SUPABASE_PLAYERS_RELAY_FUNCTION || "sports-players"
+          : process.env.SUPABASE_RELAY_FUNCTION || process.env.VITE_SUPABASE_RELAY || "sports-relay";
   if (!base) return null;
 
   const anon = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || "";
@@ -128,7 +133,7 @@ export async function fetchViaRelay<T>(
     if (route === "events") search.set("route", "events");
   } else if (statsRoute) {
     if (route === "box-score") search.set("route", "box-score");
-  } else if (momentumRoute) {
+  } else if (momentumRoute || playersRoute) {
     search.set("route", route);
   } else {
     search.set("path", route.replace(/^\/+/, ""));
