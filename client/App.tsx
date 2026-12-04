@@ -13,6 +13,7 @@ import Movies from "./pages/Movies";
 import Standings from "./pages/Standings";
 import Players from "./pages/Players";
 import Player from "./pages/Player";
+import Basketball from "./pages/Basketball";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -30,6 +31,7 @@ const App = () => (
           <Route path="/standings" element={<Standings />} />
           <Route path="/players" element={<Players />} />
           <Route path="/player/:playerId" element={<Player />} />
+          <Route path="/basketball" element={<Basketball />} />
           <Route path="/movies" element={<Movies />} />
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
           <Route path="*" element={<NotFound />} />

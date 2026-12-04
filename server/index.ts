@@ -8,6 +8,12 @@ import { getMatchLineupsHandler } from "./routes/lineups";
 import { getMatchBoxScoreHandler, getMatchStatisticsHandler } from "./routes/match-stats";
 import { getMatchMomentumHandler } from "./routes/momentum";
 import { getPlayerHandler, getPlayerSearchHandler } from "./routes/players";
+import {
+  getBasketballCountriesHandler,
+  getBasketballLeaguesHandler,
+  getBasketballMatchesHandler,
+  getBasketballStandingsHandler,
+} from "./routes/basketball";
 import { getCountriesHandler, getCountryLeaguesHandler } from "./routes/countries";
 import { getLeaguesHandler, getLeagueDetailHandler, getLeagueStandingsHandler, getLeagueTeamsHandler } from "./routes/leagues";
 
@@ -36,6 +42,13 @@ export function createServer() {
   // Player endpoints are top-level: players exist independently of a fixture.
   app.get("/api/players", getPlayerSearchHandler);
   app.get("/api/players/:playerId", getPlayerHandler);
+
+  // Basketball is a separate provider namespace with its own shapes; none of
+  // these reuse the football handlers.
+  app.get("/api/basketball/countries", getBasketballCountriesHandler);
+  app.get("/api/basketball/leagues", getBasketballLeaguesHandler);
+  app.get("/api/basketball/matches", getBasketballMatchesHandler);
+  app.get("/api/basketball/leagues/:leagueId/standings", getBasketballStandingsHandler);
   app.get("/api/matches/:matchId/statistics", getMatchStatisticsHandler);
   app.get("/api/matches/:matchId/box-score", getMatchBoxScoreHandler);
   app.get("/api/live-matches/health", getLiveMatchesHealthHandler);

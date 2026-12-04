@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Star, Heart, BarChart3, Bell, Search, Menu, LogOut, Moon, Zap, TrendingUp, Eye } from 'lucide-react';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import LiveScoreCard from '@/components/LiveScoreCard';
 import SportsNewsSection from '@/components/SportsNewsSection';
@@ -92,14 +92,15 @@ export default function Index() {
               </div>
             </div>
             <nav className="hidden md:flex items-center gap-6 text-sm">
-              <a href="/" className="hover:text-[#00ff88] transition">Home</a>
+              <Link to="/" className="hover:text-[#00ff88] transition">Home</Link>
               <a href="#" className="hover:text-[#00ff88] transition">Live Scores</a>
               <a href="#" className="hover:text-[#00ff88] transition">Fixtures</a>
               <a href="#" className="hover:text-[#00ff88] transition">Leagues</a>
               <a href="#" className="hover:text-[#00ff88] transition">News</a>
               <a href="#" className="hover:text-[#00ff88] transition">Teams</a>
-              <a href="/players" className="hover:text-[#00ff88] transition">Players</a>
-              <a href="/movies" className="hover:text-[#00ff88] transition">Movies</a>
+              <Link to="/basketball" className="hover:text-[#00ff88] transition">Basketball</Link>
+              <Link to="/players" className="hover:text-[#00ff88] transition">Players</Link>
+              <Link to="/movies" className="hover:text-[#00ff88] transition">Movies</Link>
             </nav>
             <div className="flex items-center gap-4">
               <div className="hidden md:flex items-center bg-[#141d2f] rounded-lg px-3 py-2 text-sm">
@@ -117,10 +118,18 @@ export default function Index() {
             <button className="flex items-center gap-2 px-3 py-2 bg-[#141d2f] rounded hover:bg-[#1e2940] transition whitespace-nowrap">
               <span>⚽</span> All Sports
             </button>
-            <button className="flex items-center gap-2 px-3 py-2 bg-[#00ff88] text-black rounded font-bold whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="flex items-center gap-2 px-3 py-2 bg-[#00ff88] text-black rounded font-bold whitespace-nowrap"
+            >
               <span>⚽</span> Football
             </button>
-            <button className="flex items-center gap-2 px-3 py-2 bg-[#141d2f] rounded hover:bg-[#1e2940] transition whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() => navigate('/basketball')}
+              className="flex items-center gap-2 px-3 py-2 bg-[#141d2f] rounded hover:bg-[#1e2940] transition whitespace-nowrap"
+            >
               🏀 Basketball
             </button>
             <button className="flex items-center gap-2 px-3 py-2 bg-[#141d2f] rounded hover:bg-[#1e2940] transition whitespace-nowrap">

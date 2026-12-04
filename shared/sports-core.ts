@@ -2450,3 +2450,494 @@ export function buildPlayerResponse(
     via: options.via,
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* Basketball                                                          */
+/* ------------------------------------------------------------------ */
+//
+// Basketball is a separate provider namespace (/basketball/*) with its own
+// shapes: no draws, no points column, and scores that are strings in
+// "home - away" form, broken down by quarter. Nothing here reuses the
+// football types, because sharing them would smuggle football assumptions
+// (points for a win, goal difference, qualification zones) into a sport
+// where they do not mean the same thing.
+
+export type BasketballResult = "W" | "L";
+
+export interface BasketballCountry {
+  code: string;
+  name: string;
+  logo?: string;
+}
+
+export interface BasketballLeague {
+  id: string;
+  name: string;
+  logo?: string;
+  country?: BasketballCountry;
+  countryCode?: string;
+  /** Most recent season the provider has data for. */
+  season?: number;
+  seasons: number[];
+}
+
+export interface BasketballLeaguesResponse {
+  leagues: BasketballLeague[];
+  total: number;
+  count: number;
+  limit: number;
+  offset: number;
+  via?: string;
+}
+
+/** A quarter, or overtime, in "home - away" form. */
+export interface BasketballPeriod {
+  label: string;
+  home: number;
+  away: number;
+}
+
+export interface BasketballMatch {
+  id: string;
+  homeTeam: string;
+  awayTeam: string;
+  homeTeamId?: string;
+  awayTeamId?: string;
+  homeTeamLogo?: string;
+  awayTeamLogo?: string;
+  homeScore: number;
+  awayScore: number;
+  /** Provider state, e.g. "Finished", "Third quarter". */
+  state: string;
+  /** Normalised: live | finished | upcoming | postponed | cancelled | unknown. */
+  status: "live" | "finished" | "upcoming" | "postponed" | "cancelled" | "unknown";
+  /** True when the game went past regulation. */
+  overtime: boolean;
+  periods: BasketballPeriod[];
+  /** Current period clock, when live. */
+  clock?: number;
+  league?: string;
+  leagueId?: string;
+  season?: number;
+  country?: string;
+  countryCode?: string;
+  stage?: string;
+  week?: string;
+  kickoff?: string;
+  date?: string;
+  time?: string;
+}
+
+export interface BasketballMatchesResponse {
+  matches: BasketballMatch[];
+  count: number;
+  liveCount: number;
+  date?: string;
+  timezone?: string;
+  updatedAt: string;
+  via?: string;
+}
+
+export interface BasketballStandingsRow {
+  rank: number;
+  team: { id: string; name: string; logo?: string };
+  played: number;
+  wins: number;
+  losses: number;
+  /** Basketball tables are ranked by win percentage, not points. */
+  winPercentage: number;
+  scoredPoints: number;
+  receivedPoints: number;
+  /** Average margin per game; positive means they outscore opponents. */
+  pointDifferential: number;
+  pointsPerGame?: number;
+  pointsAllowedPerGame?: number;
+  /** Recent results, oldest first. Basketball has no draws. */
+  form?: BasketballResult[];
+  formString?: string;
+  formDerived?: boolean;
+}
+
+export interface BasketballStandingsGroup {
+  name: string;
+  rows: BasketballStandingsRow[];
+}
+
+export interface BasketballStandingsResponse {
+  league: { id: string; name: string; logo?: string; season?: number };
+  groups: BasketballStandingsGroup[];
+  updatedAt: string;
+  via?: string;
+}
+
+/* ----------------------------- parsing ----------------------------- */
+
+const BASKETBALL_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+function bballStr(value: unknown): string | undefined {
+  if (value == null) return undefined;
+  const s = String(value).trim();
+  return s.length ? s : undefined;
+}
+
+function bballNum(value: unknown, fallback = 0): number {
+  const n = typeof value === "number" ? value : Number.parseFloat(String(value ?? ""));
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/** Provider rows arrive either bare or wrapped in `{data}`. */
+function bballRows(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === "object") {
+    const data = (raw as { data?: unknown }).data;
+    if (Array.isArray(data)) return data;
+  }
+  return [];
+}
+
+function bballRound1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+/**
+ * Scores arrive as "105 - 104". Parse both sides; a missing or malformed score
+ * means the game has not started, which is 0-0 rather than an error.
+ */
+export function parseBasketballScore(value: unknown): [number, number] {
+  const parts = String(value ?? "").match(/\d+/g);
+  if (!parts || parts.length === 0) return [0, 0];
+  const home = Number.parseInt(parts[0], 10);
+  const away = parts.length > 1 ? Number.parseInt(parts[1], 10) : 0;
+  return [Number.isFinite(home) ? home : 0, Number.isFinite(away) ? away : 0];
+}
+
+export function mapBasketballStatus(description?: string): BasketballMatch["status"] {
+  switch ((description || "").trim().toLowerCase()) {
+    case "first quarter":
+    case "second quarter":
+    case "third quarter":
+    case "fourth quarter":
+    case "over time":
+    case "break time":
+    case "half time":
+    case "in progress":
+    case "suspended":
+      return "live";
+    case "finished":
+    case "finished after over time":
+    case "awarded":
+      return "finished";
+    case "not started":
+    case "to be announced":
+      return "upcoming";
+    case "postponed":
+      return "postponed";
+    case "cancelled":
+    case "canceled":
+    case "abandoned":
+      return "cancelled";
+    default: {
+      // The provider phrases states loosely ("Finished after OT", "Ended",
+      // "1st quarter"). Fall back to matching keywords so a wording change
+      // upstream does not silently downgrade a game to "unknown".
+      const t = (description || "").trim().toLowerCase();
+      if (/^(finished|ended|final)\b/.test(t)) return "finished";
+      if (/^(cancelled|canceled|abandoned)\b/.test(t)) return "cancelled";
+      if (/^postponed\b/.test(t)) return "postponed";
+      if (/(quarter|half|break|over\s*time|overtime|^ot\b|in progress|suspended|interrupted)/.test(t)) return "live";
+      if (/(not started|to be announced|scheduled|upcoming)/.test(t)) return "upcoming";
+      return "unknown";
+    }
+  }
+}
+
+function bballFormatDate(date: Date, timezone: string, opts: Intl.DateTimeFormatOptions): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: timezone, ...opts }).format(date);
+  } catch {
+    return "";
+  }
+}
+
+/** Build the quarter-by-quarter list, skipping periods that carry no score. */
+export function parseBasketballPeriods(score: EnvBasketballScore | undefined): BasketballPeriod[] {
+  if (!score) return [];
+  const periods: BasketballPeriod[] = [];
+  const push = (label: string, raw: unknown) => {
+    if (raw == null || String(raw).trim() === "") return;
+    const [home, away] = parseBasketballScore(raw);
+    // A quarter nobody scored in is legitimately 0-0; an empty string is not.
+    periods.push({ label, home, away });
+  };
+  push("Q1", score.q1);
+  push("Q2", score.q2);
+  push("Q3", score.q3);
+  push("Q4", score.q4);
+  push("OT", score.overTime);
+  return periods;
+}
+
+interface EnvBasketballScore {
+  current?: string;
+  q1?: string;
+  q2?: string;
+  q3?: string;
+  q4?: string;
+  overTime?: string;
+}
+
+interface EnvBasketballMatch {
+  id?: number | string;
+  week?: string;
+  stage?: string;
+  date?: string;
+  country?: { code?: string; name?: string; logo?: string };
+  awayTeam?: { id?: number | string; logo?: string; name?: string };
+  homeTeam?: { id?: number | string; logo?: string; name?: string };
+  league?: { id?: number | string; season?: number; name?: string; logo?: string };
+  state?: { description?: string; clock?: number; score?: EnvBasketballScore };
+}
+
+export function mapBasketballMatch(raw: EnvBasketballMatch, timezone = "UTC"): BasketballMatch {
+  const state = raw.state?.description || "Unknown";
+  const [homeScore, awayScore] = parseBasketballScore(raw.state?.score?.current);
+  const kickoff = raw.date ? new Date(raw.date) : null;
+  const valid = kickoff && !Number.isNaN(kickoff.getTime());
+
+  return {
+    id: raw.id != null ? String(raw.id) : `${raw.homeTeam?.name}-${raw.awayTeam?.name}-${raw.date}`,
+    homeTeam: raw.homeTeam?.name || "Unknown",
+    awayTeam: raw.awayTeam?.name || "Unknown",
+    homeTeamId: raw.homeTeam?.id != null ? String(raw.homeTeam.id) : undefined,
+    awayTeamId: raw.awayTeam?.id != null ? String(raw.awayTeam.id) : undefined,
+    homeTeamLogo: raw.homeTeam?.logo,
+    awayTeamLogo: raw.awayTeam?.logo,
+    homeScore,
+    awayScore,
+    state,
+    status: mapBasketballStatus(state),
+    overtime: Boolean(raw.state?.score?.overTime && String(raw.state.score.overTime).trim() !== ""),
+    periods: parseBasketballPeriods(raw.state?.score),
+    clock: typeof raw.state?.clock === "number" ? raw.state.clock : undefined,
+    league: raw.league?.name,
+    leagueId: raw.league?.id != null ? String(raw.league.id) : undefined,
+    season: raw.league?.season,
+    country: raw.country?.name,
+    countryCode: raw.country?.code,
+    stage: bballStr(raw.stage),
+    week: bballStr(raw.week),
+    kickoff: raw.date,
+    date: valid ? bballFormatDate(kickoff, timezone, { month: "short", day: "numeric" }) : undefined,
+    time: valid ? bballFormatDate(kickoff, timezone, { hour: "2-digit", minute: "2-digit", hour12: false }) : undefined,
+  };
+}
+
+/** Live games first, then upcoming, then finished — the order a scoreboard wants. */
+export function sortBasketballMatches(matches: BasketballMatch[]): BasketballMatch[] {
+  const order: Record<BasketballMatch["status"], number> = {
+    live: 0,
+    upcoming: 1,
+    unknown: 2,
+    postponed: 3,
+    cancelled: 4,
+    finished: 5,
+  };
+  return [...matches].sort((a, b) => {
+    const diff = (order[a.status] ?? 9) - (order[b.status] ?? 9);
+    if (diff !== 0) return diff;
+    return String(a.kickoff ?? "").localeCompare(String(b.kickoff ?? ""));
+  });
+}
+
+export function buildBasketballMatches(
+  raw: unknown,
+  options: { date?: string; timezone?: string; via?: string } = {},
+): BasketballMatchesResponse {
+  const timezone = options.timezone || "UTC";
+  const matches = bballRows(raw)
+    .filter((m): m is EnvBasketballMatch => Boolean(m) && typeof m === "object" && Boolean((m as EnvBasketballMatch).homeTeam || (m as EnvBasketballMatch).awayTeam))
+    .map((m) => mapBasketballMatch(m, timezone));
+
+  const sorted = sortBasketballMatches(matches);
+  return {
+    matches: sorted,
+    count: sorted.length,
+    liveCount: sorted.filter((m) => m.status === "live").length,
+    date: options.date,
+    timezone,
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
+}
+
+export function mapBasketballLeague(raw: unknown): BasketballLeague | null {
+  if (!raw || typeof raw !== "object") return null;
+  const row = raw as Record<string, unknown>;
+  if (row.id == null) return null;
+  const name = bballStr(row.name);
+  if (!name) return null;
+
+  const seasonsRaw = Array.isArray(row.seasons) ? row.seasons : [];
+  const seasons = seasonsRaw
+    .map((s) => (s && typeof s === "object" ? bballNum((s as { season?: unknown }).season, Number.NaN) : Number.NaN))
+    .filter((n) => Number.isFinite(n))
+    .sort((a, b) => b - a);
+
+  const country = row.country as { code?: unknown; name?: unknown; logo?: unknown } | undefined;
+
+  return {
+    id: String(row.id),
+    name,
+    logo: bballStr(row.logo),
+    country: country
+      ? {
+          code: bballStr(country.code) ?? "",
+          name: bballStr(country.name) ?? "",
+          logo: bballStr(country.logo),
+        }
+      : undefined,
+    countryCode: bballStr(country?.code),
+    season: seasons[0],
+    seasons,
+  };
+}
+
+export function buildBasketballLeagues(
+  raw: unknown,
+  options: { limit?: number; offset?: number; via?: string } = {},
+): BasketballLeaguesResponse {
+  const leagues = bballRows(raw)
+    .map(mapBasketballLeague)
+    .filter((l): l is BasketballLeague => Boolean(l));
+
+  const wrapped = raw && typeof raw === "object" ? (raw as { pagination?: { totalCount?: unknown } }) : null;
+  const limit = options.limit ?? leagues.length;
+  const offset = options.offset ?? 0;
+
+  return {
+    leagues,
+    total: wrapped?.pagination?.totalCount != null ? bballNum(wrapped.pagination.totalCount) : leagues.length,
+    count: leagues.length,
+    limit,
+    offset,
+    via: options.via,
+  };
+}
+
+export function mapBasketballCountries(raw: unknown): BasketballCountry[] {
+  const out: BasketballCountry[] = [];
+  for (const row of bballRows(raw)) {
+    if (!row || typeof row !== "object") continue;
+    const r = row as Record<string, unknown>;
+    const code = bballStr(r.code);
+    const name = bballStr(r.name);
+    if (!code || !name) continue;
+    out.push({ code, name, logo: bballStr(r.logo) });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Win percentage, the ranking basis in basketball. A team that has not played
+ * has no percentage; returning 0 keeps the sort stable without inventing a
+ * perfect record.
+ */
+export function basketballWinPercentage(wins: number, played: number): number {
+  if (!Number.isFinite(played) || played <= 0) return 0;
+  return Math.round((wins / played) * 1000) / 10;
+}
+
+/** Form from a team's finished games, most recent first, as W/L. */
+export function buildBasketballFormIndex(matches: BasketballMatch[], length = 5): Record<string, BasketballResult[]> {
+  const byTeam = new Map<string, BasketballMatch[]>();
+
+  for (const match of matches) {
+    if (match.status !== "finished") continue;
+    for (const team of [match.homeTeam, match.awayTeam]) {
+      if (!team || team === "Unknown") continue;
+      const list = byTeam.get(team) ?? [];
+      list.push(match);
+      byTeam.set(team, list);
+    }
+  }
+
+  const index: Record<string, BasketballResult[]> = {};
+  for (const [team, list] of byTeam) {
+    const sorted = [...list].sort((a, b) => String(b.kickoff ?? "").localeCompare(String(a.kickoff ?? "")));
+    const form = sorted.slice(0, length).map((m) => {
+      const isHome = m.homeTeam === team;
+      const own = isHome ? m.homeScore : m.awayScore;
+      const other = isHome ? m.awayScore : m.homeScore;
+      return own > other ? ("W" as const) : ("L" as const);
+    });
+    if (form.length) index[team] = form.reverse();
+  }
+  return index;
+}
+
+export function buildBasketballStandings(
+  leagueId: string,
+  season: string,
+  raw: unknown,
+  options: { via?: string; formIndex?: Record<string, BasketballResult[]> } = {},
+): BasketballStandingsResponse {
+  const wrapped = (raw && typeof raw === "object" ? raw : {}) as {
+    league?: { id?: unknown; name?: unknown; logo?: unknown; season?: unknown };
+    groups?: Array<{ name?: unknown; standings?: unknown[] }>;
+  };
+
+  const groups: BasketballStandingsGroup[] = (wrapped.groups || []).map((group) => {
+    const rows: BasketballStandingsRow[] = (group.standings || [])
+      .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object")
+      .map((row) => {
+        const team = (row.team ?? {}) as { id?: unknown; name?: unknown; logo?: unknown };
+        const wins = bballNum(row.wins);
+        const losses = bballNum(row.loses);
+        const played = row.gamesPlayed != null ? bballNum(row.gamesPlayed) : wins + losses;
+        const scored = bballNum(row.scoredPoints);
+        const received = bballNum(row.receivedPoints);
+        const name = bballStr(team.name) ?? "Unknown";
+        const derived = options.formIndex?.[name];
+
+        return {
+          rank: bballNum(row.position),
+          team: {
+            id: team.id != null ? String(team.id) : "",
+            name,
+            logo: bballStr(team.logo),
+          },
+          played,
+          wins,
+          losses,
+          winPercentage: basketballWinPercentage(wins, played),
+          scoredPoints: scored,
+          receivedPoints: received,
+          pointDifferential: played > 0 ? bballRound1((scored - received) / played) : 0,
+          pointsPerGame: played > 0 ? bballRound1(scored / played) : undefined,
+          pointsAllowedPerGame: played > 0 ? bballRound1(received / played) : undefined,
+          ...(derived && derived.length
+            ? { form: derived, formString: derived.join(""), formDerived: true }
+            : {}),
+        };
+      })
+      // The provider usually sorts already; make the ranking explicit because
+      // basketball tables are ordered by win percentage, not by points.
+      .sort((a, b) => (a.rank || 999) - (b.rank || 999));
+
+    return { name: bballStr(group.name) ?? "Standings", rows };
+  });
+
+  const leagueName = bballStr(wrapped.league?.name) ?? "League";
+
+  return {
+    league: {
+      id: leagueId,
+      name: leagueName,
+      logo: bballStr(wrapped.league?.logo),
+      season: wrapped.league?.season != null ? bballNum(wrapped.league.season) : Number.parseInt(season, 10) || undefined,
+    },
+    groups,
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
+}

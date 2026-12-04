@@ -17,6 +17,10 @@
 
 import {
   buildBoxScore,
+  buildBasketballLeagues,
+  buildBasketballMatches,
+  buildBasketballStandings,
+  mapBasketballCountries,
   zonesForTable,
   buildLiveMatchesResponse,
   buildMatchStatistics,
@@ -30,6 +34,9 @@ import {
   type MatchStatisticsResponse,
   type MomentumResponse,
   type PlayerResponse,
+  type BasketballLeaguesResponse,
+  type BasketballMatchesResponse,
+  type BasketballStandingsResponse,
   type PlayerSearchResponse,
 } from '@shared/sports-core';
 
@@ -61,6 +68,73 @@ export function relayUrl(route: string, params: Record<string, string> = {}): st
   const search = new URLSearchParams(params);
   search.set('path', route.replace(/^\/+/, ''));
   return `${base}/functions/v1/${fn}?${search.toString()}`;
+}
+
+/**
+ * Basketball has its own edge function, keyed by `route` rather than `path`,
+ * because it is a separate provider namespace.
+ */
+export function basketballRelayUrl(route: string, params: Record<string, string> = {}): string | null {
+  const base = env.VITE_SUPABASE_URL?.replace(/\/+$/, '');
+  const fn = env.VITE_SUPABASE_BASKETBALL_RELAY || 'sports-basketball';
+  if (!base) return null;
+  const search = new URLSearchParams(params);
+  search.set('route', route);
+  return `${base}/functions/v1/${fn}?${search.toString()}`;
+}
+
+/**
+ * Error thrown by the basketball fetchers. `code` is the relay's machine code
+ * (e.g. UPSTREAM_RATE_LIMITED) so callers can branch on the cause instead of
+ * pattern-matching English text.
+ */
+export class SportsApiError extends Error {
+  code?: string;
+  status?: number;
+  constructor(message: string, options: { code?: string; status?: number } = {}) {
+    super(message);
+    this.name = 'SportsApiError';
+    this.code = options.code;
+    this.status = options.status;
+  }
+}
+
+const RATE_LIMIT_MESSAGE = 'Sports API rate limit reached — the daily quota is exhausted';
+
+function looksRateLimited(payload: any): boolean {
+  return (
+    payload?.code === 'UPSTREAM_RATE_LIMITED' ||
+    payload?.upstreamStatus === 429 ||
+    /rate limit|daily request limits|quota/i.test(String(payload?.error ?? payload?.message ?? ''))
+  );
+}
+
+/**
+ * Turn the two failure payloads into one error for the UI.
+ *
+ * Precedence matters: a relay 429 explains the outage far better than the
+ * server's internal "no API key on this deployment" note, and internal config
+ * details must never reach the page.
+ */
+function upstreamFailure(serverPayload: any, relayPayload: any, fallback: string): SportsApiError {
+  if (looksRateLimited(relayPayload) || looksRateLimited(serverPayload)) {
+    return new SportsApiError(RATE_LIMIT_MESSAGE, {
+      code: 'UPSTREAM_RATE_LIMITED',
+      status: 429,
+    });
+  }
+
+  const raw = String(serverPayload?.error || serverPayload?.message || fallback);
+  const code = serverPayload?.code || undefined;
+
+  if (/not configured|api key/i.test(raw)) {
+    return new SportsApiError(`${fallback}. The data service is not configured on this deployment.`, {
+      code: code || 'NOT_CONFIGURED',
+      status: serverPayload?.upstreamStatus,
+    });
+  }
+
+  return new SportsApiError(raw, { code, status: serverPayload?.upstreamStatus });
 }
 
 export function isRelayConfigured(): boolean {
@@ -778,4 +852,196 @@ export async function fetchPlayer(
   }
 
   throw new Error(server.data?.error || server.error || 'This player profile is not available yet');
+}
+
+/* ------------------------------------------------------------------ */
+/* Basketball                                                          */
+/* ------------------------------------------------------------------ */
+
+export interface BasketballMatchesResult extends BasketballMatchesResponse {
+  source_: DataSource;
+}
+
+/**
+ * Basketball scoreboard for a date.
+ *
+ * Server first, then the basketball relay, then a snapshot for that specific
+ * date. Unlike football, an empty day is a normal outcome (off-season), so an
+ * empty list is returned rather than thrown.
+ */
+export async function fetchBasketballMatches(
+  params: { date?: string; leagueId?: string; leagueName?: string; season?: string; country?: string; timezone?: string } = {},
+): Promise<BasketballMatchesResult> {
+  const query = new URLSearchParams();
+  const timezone = params.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  if (params.date) query.set('date', params.date);
+  query.set('timezone', timezone);
+  if (params.leagueId) query.set('leagueId', params.leagueId);
+  if (params.leagueName) query.set('leagueName', params.leagueName);
+  if (params.season) query.set('season', params.season);
+  if (params.country) query.set('country', params.country);
+
+  const server = await fetchJson(`/api/basketball/matches?${query}`, SERVER_TIMEOUT_MS);
+  if (server.ok && Array.isArray(server.data?.matches)) {
+    return { ...(server.data as BasketballMatchesResponse), source_: 'server' };
+  }
+
+  const relayParams: Record<string, string> = { timezone };
+  if (params.date) relayParams.date = params.date;
+  if (params.leagueId) relayParams.leagueId = params.leagueId;
+  if (params.leagueName) relayParams.leagueName = params.leagueName;
+  if (params.season) relayParams.season = params.season;
+  if (params.country) relayParams.country = params.country;
+
+  let relayFailure: any = null;
+  const relay = basketballRelayUrl('basketball-matches', relayParams);
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = res.data;
+    if (res.ok && res.data) {
+      // The relay returns the raw provider rows; normalise in one place.
+      const built = buildBasketballMatches(res.data, {
+        date: params.date,
+        timezone,
+        via: 'relay',
+      });
+      return { ...built, source_: 'relay' };
+    }
+  }
+
+  if (params.date) {
+    const snapshot = await readSnapshotFile(
+      env.VITE_SNAPSHOT_BASE,
+      env.VITE_SNAPSHOT_REPO,
+      env.VITE_SNAPSHOT_BRANCH,
+      `basketball-matches-${params.date}`,
+    );
+    if (snapshot?.matches?.length) {
+      return { ...(snapshot as BasketballMatchesResponse), source_: 'snapshot' };
+    }
+  }
+
+  throw upstreamFailure(server.data, relayFailure, 'Basketball scores are unavailable right now');
+}
+
+export interface BasketballLeaguesResult extends BasketballLeaguesResponse {
+  source_: DataSource;
+}
+
+export async function fetchBasketballLeagues(
+  params: { country?: string; season?: string; search?: string; limit?: number; offset?: number } = {},
+): Promise<BasketballLeaguesResult> {
+  const { limit = 100, offset = 0 } = params;
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (params.country) query.set('country', params.country);
+  if (params.season) query.set('season', params.season);
+  if (params.search) query.set('search', params.search);
+
+  const server = await fetchJson(`/api/basketball/leagues?${query}`, SERVER_TIMEOUT_MS);
+  if (server.ok && Array.isArray(server.data?.leagues)) {
+    return { ...(server.data as BasketballLeaguesResponse), source_: 'server' };
+  }
+
+  const relayParams: Record<string, string> = { limit: String(limit), offset: String(offset) };
+  if (params.country) relayParams.country = params.country;
+  if (params.season) relayParams.season = params.season;
+  if (params.search) relayParams.search = params.search;
+
+  let relayFailure: any = null;
+  const relay = basketballRelayUrl('basketball-leagues', relayParams);
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = res.data;
+    if (res.ok && res.data) {
+      const built = buildBasketballLeagues(res.data, { limit, offset, via: 'relay' });
+      if (built.leagues.length) return { ...built, source_: 'relay' };
+    }
+  }
+
+  const snapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    'basketball-leagues',
+  );
+  if (snapshot?.leagues?.length) {
+    return { ...(snapshot as BasketballLeaguesResponse), source_: 'snapshot' };
+  }
+
+  throw upstreamFailure(server.data, relayFailure, 'Basketball leagues are unavailable right now');
+}
+
+export interface BasketballStandingsResult extends BasketballStandingsResponse {
+  source_: DataSource;
+}
+
+export async function fetchBasketballStandings(
+  leagueId: string,
+  season: number | string,
+): Promise<BasketballStandingsResult> {
+  const server = await fetchJson(
+    `/api/basketball/leagues/${encodeURIComponent(leagueId)}/standings?season=${encodeURIComponent(String(season))}`,
+    SERVER_TIMEOUT_MS,
+  );
+  if (server.ok && Array.isArray(server.data?.groups) && server.data.groups.length > 0) {
+    return { ...(server.data as BasketballStandingsResponse), source_: 'server' };
+  }
+
+  let relayFailure: any = null;
+  const relay = basketballRelayUrl('basketball-standings', { leagueId, season: String(season) });
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = res.data;
+    if (res.ok && res.data) {
+      const built = buildBasketballStandings(leagueId, String(season), res.data, { via: 'relay' });
+      if (built.groups.length) return { ...built, source_: 'relay' };
+    }
+  }
+
+  const snapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `basketball-standings-${leagueId}-${season}`,
+  );
+  if (snapshot?.groups?.length) {
+    return { ...(snapshot as BasketballStandingsResponse), source_: 'snapshot' };
+  }
+
+  throw upstreamFailure(server.data, relayFailure, 'Basketball standings are unavailable right now');
+}
+
+export interface BasketballCountriesResult {
+  countries: Array<{ code: string; name: string; logo?: string }>;
+  source_: DataSource;
+}
+
+export async function fetchBasketballCountries(): Promise<BasketballCountriesResult> {
+  const server = await fetchJson('/api/basketball/countries', SERVER_TIMEOUT_MS);
+  if (server.ok && Array.isArray(server.data?.countries)) {
+    return { countries: server.data.countries, source_: 'server' };
+  }
+
+  let relayFailure: any = null;
+  const relay = basketballRelayUrl('basketball-countries');
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = res.data;
+    if (res.ok && res.data) {
+      const countries = mapBasketballCountries(res.data);
+      if (countries.length) return { countries, source_: 'relay' };
+    }
+  }
+
+  const snapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    'basketball-countries',
+  );
+  if (snapshot?.countries?.length) {
+    return { countries: snapshot.countries, source_: 'snapshot' };
+  }
+
+  throw upstreamFailure(server.data, relayFailure, 'Basketball countries are unavailable right now');
 }
