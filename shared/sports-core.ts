@@ -2941,3 +2941,474 @@ export function buildBasketballStandings(
     via: options.via,
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* Basketball match detail, form, head to head and team statistics     */
+/* ------------------------------------------------------------------ */
+//
+// These feeds all return bare arrays rather than the `{data:[...]}` envelope
+// the list routes use, so every normaliser below accepts both and never trusts
+// the wrapper. Kept in this file so the basketball mappers stay together and
+// share the score/state parsing above.
+
+/** One provider statistic, e.g. `Field Goals` → 30. */
+export interface BasketballStat {
+  label: string;
+  value: number;
+}
+
+export interface BasketballTeamStats {
+  team: { id?: string; name: string; logo?: string };
+  stats: BasketballStat[];
+}
+
+export interface BasketballPrediction {
+  kind: "prematch" | "live";
+  type?: string;
+  modelType?: string;
+  generatedAt?: string;
+  description?: string;
+  /** Percentages exactly as sent, e.g. "30.22%". Basketball has no draws. */
+  home?: string;
+  away?: string;
+}
+
+export interface BasketballNewsItem {
+  title: string;
+  url: string;
+  image?: string;
+  publishedAt?: string;
+}
+
+export interface BasketballMatchExtras {
+  venue?: { name?: string; city?: string; country?: string; capacity?: number };
+  forecast?: { status?: string; temperature?: string };
+  predictions: BasketballPrediction[];
+  news: BasketballNewsItem[];
+}
+
+export interface BasketballMatchDetailResponse {
+  match: BasketballMatch;
+  extras: BasketballMatchExtras;
+  /** Both teams, home first, with whatever metrics the provider publishes. */
+  statistics: BasketballTeamStats[];
+  updatedAt: string;
+  via?: string;
+}
+
+/** A game from one team's point of view, used by form and head to head. */
+export interface BasketballFormGame {
+  match: BasketballMatch;
+  /** True when the team in question was the home side. */
+  home: boolean;
+  teamScore: number;
+  opponentScore: number;
+  opponent: string;
+  opponentLogo?: string;
+  result: BasketballResult;
+}
+
+export interface BasketballFormResponse {
+  teamId: string;
+  teamName?: string;
+  games: BasketballFormGame[];
+  /** Oldest first, the order a form strip reads. */
+  form: BasketballResult[];
+  record: { wins: number; losses: number };
+  updatedAt: string;
+  via?: string;
+}
+
+export interface BasketballHeadToHeadResponse {
+  teams: { one: string; two: string };
+  games: BasketballFormGame[];
+  /** Wins per side across the returned meetings, from team one's view. */
+  summary: { one: number; two: number; meetings: number };
+  updatedAt: string;
+  via?: string;
+}
+
+export interface BasketballStatRecord {
+  played: number;
+  wins: number;
+  losses: number;
+  scored: number;
+  received: number;
+  winPercentage: number;
+  pointsPerGame?: number;
+  pointsAllowedPerGame?: number;
+  pointDifferential: number;
+}
+
+export interface BasketballTeamSeasonStats {
+  leagueId?: string;
+  leagueName?: string;
+  season?: number;
+  total: BasketballStatRecord;
+  home?: BasketballStatRecord;
+  away?: BasketballStatRecord;
+}
+
+export interface BasketballTeamResponse {
+  team: { id: string; name: string; logo?: string };
+  seasons: BasketballTeamSeasonStats[];
+  updatedAt: string;
+  via?: string;
+}
+
+function bballRecord(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  return raw as Record<string, unknown>;
+}
+
+function bballOptionalNumber(value: unknown): number | undefined {
+  if (value == null || value === "") return undefined;
+  const n = typeof value === "number" ? value : Number.parseFloat(String(value));
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/**
+ * Statistics arrive as `[{displayName, value}]`; a few feeds send an object map
+ * instead, and values are occasionally numeric strings. Accept all three.
+ */
+export function mapBasketballStats(raw: unknown): BasketballStat[] {
+  const out: BasketballStat[] = [];
+
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      const row = bballRecord(item);
+      if (!row) continue;
+      const label = bballStr(row.displayName) ?? bballStr(row.name) ?? bballStr(row.type);
+      const value = bballOptionalNumber(row.value);
+      if (!label || value == null) continue;
+      out.push({ label, value });
+    }
+    return out;
+  }
+
+  const record = bballRecord(raw);
+  if (record) {
+    for (const [label, value] of Object.entries(record)) {
+      const n = bballOptionalNumber(value);
+      if (n != null) out.push({ label, value: n });
+    }
+  }
+
+  return out;
+}
+
+/** Per-team statistics. `order` puts the home side first, as the score reads. */
+export function mapBasketballTeamStats(raw: unknown, order: string[] = []): BasketballTeamStats[] {
+  const mapped: BasketballTeamStats[] = [];
+
+  for (const item of bballRows(raw)) {
+    const row = bballRecord(item);
+    if (!row) continue;
+    const team = bballRecord(row.team);
+    const name = bballStr(team?.name);
+    if (!name) continue;
+    mapped.push({
+      team: {
+        id: team?.id != null ? String(team.id) : undefined,
+        name,
+        logo: bballStr(team?.logo),
+      },
+      stats: mapBasketballStats(row.statistics ?? row.stats),
+    });
+  }
+
+  if (order.length === 0) return mapped;
+
+  // Anything unmatched keeps the provider's order after the named teams.
+  const rank = (name: string) => {
+    const i = order.findIndex((n) => n.toLowerCase() === name.toLowerCase());
+    return i === -1 ? order.length : i;
+  };
+  return [...mapped].sort((a, b) => rank(a.team.name) - rank(b.team.name));
+}
+
+export function mapBasketballPredictions(raw: unknown): BasketballPrediction[] {
+  const block = bballRecord(raw);
+  if (!block) return [];
+
+  const out: BasketballPrediction[] = [];
+  const push = (kind: BasketballPrediction["kind"], list: unknown) => {
+    for (const item of bballRows(list)) {
+      const row = bballRecord(item);
+      if (!row) continue;
+      const probs = bballRecord(row.probabilities);
+      out.push({
+        kind,
+        type: bballStr(row.type),
+        modelType: bballStr(row.modelType),
+        generatedAt: bballStr(row.generatedAt),
+        description: bballStr(row.description),
+        home: bballStr(probs?.home),
+        away: bballStr(probs?.away),
+      });
+    }
+  };
+
+  push("prematch", block.prematch);
+  push("live", block.live);
+  return out;
+}
+
+export function mapBasketballNews(raw: unknown): BasketballNewsItem[] {
+  const out: BasketballNewsItem[] = [];
+  for (const item of bballRows(raw)) {
+    const row = bballRecord(item);
+    if (!row) continue;
+    const title = bballStr(row.title);
+    const url = bballStr(row.url);
+    if (!title || !url) continue;
+    out.push({ title, url, image: bballStr(row.image), publishedAt: bballStr(row.datePublished) });
+  }
+  return out;
+}
+
+/**
+ * Venue capacity and temperatures arrive as strings ("20827", "11.97°C").
+ * Capacity is parsed so the UI can format it; the temperature is kept verbatim
+ * because its unit comes with it.
+ */
+export function mapBasketballExtras(raw: unknown): BasketballMatchExtras {
+  const row = bballRecord(raw);
+  const venue = bballRecord(row?.venue);
+  const forecast = bballRecord(row?.forecast);
+  const capacity = bballOptionalNumber(venue?.capacity);
+
+  const mappedVenue =
+    venue && (bballStr(venue.name) || bballStr(venue.city) || bballStr(venue.country))
+      ? {
+          name: bballStr(venue.name),
+          city: bballStr(venue.city),
+          country: bballStr(venue.country),
+          capacity: capacity != null ? Math.round(capacity) : undefined,
+        }
+      : undefined;
+
+  const mappedForecast =
+    forecast && (bballStr(forecast.status) || bballStr(forecast.temperature))
+      ? { status: bballStr(forecast.status), temperature: bballStr(forecast.temperature) }
+      : undefined;
+
+  return {
+    venue: mappedVenue,
+    forecast: mappedForecast,
+    predictions: mapBasketballPredictions(row?.predictions),
+    news: mapBasketballNews(row?.news),
+  };
+}
+
+export function buildBasketballMatchDetail(
+  matchId: string,
+  raw: unknown,
+  options: { timezone?: string; via?: string; statistics?: unknown } = {},
+): BasketballMatchDetailResponse | null {
+  // The single-match route wraps the match in an array.
+  const first = bballRecord(bballRows(raw)[0]) ?? bballRecord(raw);
+  if (!first || (!first.homeTeam && !first.awayTeam)) return null;
+
+  const match = mapBasketballMatch(first as unknown as EnvBasketballMatch, options.timezone || "UTC");
+
+  return {
+    match,
+    extras: mapBasketballExtras(first),
+    statistics: mapBasketballTeamStats(options.statistics ?? first.statistics, [match.homeTeam, match.awayTeam]),
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
+}
+
+/**
+ * Finished meetings involving one team, from that team's point of view.
+ * Games it did not play, and games that are not finished, are dropped rather
+ * than guessed at.
+ */
+export function basketballGamesForTeam(
+  matches: BasketballMatch[],
+  teamId: string,
+  limit = 5,
+): BasketballFormGame[] {
+  const games: BasketballFormGame[] = [];
+
+  for (const match of matches) {
+    const home = match.homeTeamId === teamId;
+    const away = match.awayTeamId === teamId;
+    if (home === away) continue; // neither, or (impossible) both
+    if (match.status !== "finished") continue;
+
+    const teamScore = home ? match.homeScore : match.awayScore;
+    const opponentScore = home ? match.awayScore : match.homeScore;
+
+    games.push({
+      match,
+      home,
+      teamScore,
+      opponentScore,
+      opponent: home ? match.awayTeam : match.homeTeam,
+      opponentLogo: home ? match.awayTeamLogo : match.homeTeamLogo,
+      result: teamScore > opponentScore ? "W" : "L",
+    });
+  }
+
+  // `games` is newest-first here. Keep the most recent `limit`, then present
+  // them oldest-first, which is the order a form strip is read in.
+  games.sort((a, b) => String(b.match.kickoff ?? "").localeCompare(String(a.match.kickoff ?? "")));
+  const recent = games.slice(0, Math.max(1, limit));
+  const ordered = [...recent].reverse();
+  return ordered;
+}
+
+export function buildBasketballForm(
+  teamId: string,
+  raw: unknown,
+  options: { timezone?: string; via?: string; teamName?: string; limit?: number } = {},
+): BasketballFormResponse {
+  const matches = bballRows(raw)
+    .map((row) => (bballRecord(row) ? mapBasketballMatch(row as unknown as EnvBasketballMatch, options.timezone || "UTC") : null))
+    .filter((m): m is BasketballMatch => Boolean(m));
+
+  const games = basketballGamesForTeam(matches, teamId, options.limit ?? 5);
+  const form = games.map((g) => g.result);
+  const latest = games[games.length - 1];
+  const teamName =
+    options.teamName ??
+    (latest ? (latest.match.homeTeamId === teamId ? latest.match.homeTeam : latest.match.awayTeam) : undefined);
+
+  return {
+    teamId,
+    teamName,
+    games,
+    form,
+    record: {
+      wins: form.filter((r) => r === "W").length,
+      losses: form.filter((r) => r === "L").length,
+    },
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
+}
+
+export function buildBasketballHeadToHead(
+  teamIdOne: string,
+  teamIdTwo: string,
+  raw: unknown,
+  options: { timezone?: string; via?: string; limit?: number; teamOneName?: string; teamTwoName?: string } = {},
+): BasketballHeadToHeadResponse {
+  const matches = bballRows(raw)
+    .map((row) => (bballRecord(row) ? mapBasketballMatch(row as unknown as EnvBasketballMatch, options.timezone || "UTC") : null))
+    .filter((m): m is BasketballMatch => Boolean(m));
+
+  // Only meetings between exactly these two sides count. The provider may
+  // return either side as home, and the pair order is meant to be symmetric.
+  const pair = new Set([teamIdOne, teamIdTwo]);
+  const meetings = matches.filter(
+    (m) =>
+      m.homeTeamId &&
+      m.awayTeamId &&
+      m.homeTeamId !== m.awayTeamId &&
+      pair.has(m.homeTeamId) &&
+      pair.has(m.awayTeamId),
+  );
+
+  meetings.sort((a, b) => String(b.kickoff ?? "").localeCompare(String(a.kickoff ?? "")));
+  const recent = meetings.slice(0, options.limit ?? 10);
+
+  // Report from team one's perspective so the strip and the summary agree.
+  const games: BasketballFormGame[] = recent.map((match) => {
+    const home = match.homeTeamId === teamIdOne;
+    const teamScore = home ? match.homeScore : match.awayScore;
+    const opponentScore = home ? match.awayScore : match.homeScore;
+    return {
+      match,
+      home,
+      teamScore,
+      opponentScore,
+      opponent: home ? match.awayTeam : match.homeTeam,
+      opponentLogo: home ? match.awayTeamLogo : match.homeTeamLogo,
+      result: teamScore > opponentScore ? "W" : "L",
+    };
+  });
+
+  const oneWins = games.filter((g) => g.result === "W").length;
+  const latest = recent[0];
+
+  return {
+    teams: {
+      one:
+        options.teamOneName ??
+        (latest ? (latest.homeTeamId === teamIdOne ? latest.homeTeam : latest.awayTeam) : teamIdOne),
+      two:
+        options.teamTwoName ??
+        (latest ? (latest.homeTeamId === teamIdTwo ? latest.homeTeam : latest.awayTeam) : teamIdTwo),
+    },
+    games,
+    summary: { one: oneWins, two: games.length - oneWins, meetings: games.length },
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
+}
+
+/**
+ * Team totals arrive nested as `{games:{played,wins,loses}, points:{scored,received}}`.
+ * Derived per-game figures match the standings table so a team shows the same
+ * numbers wherever it appears.
+ */
+export function mapBasketballStatRecord(raw: unknown): BasketballStatRecord {
+  const row = bballRecord(raw);
+  const games = bballRecord(row?.games);
+  const points = bballRecord(row?.points);
+
+  const wins = bballNum(games?.wins);
+  const losses = bballNum(games?.loses);
+  const played = bballOptionalNumber(games?.played) ?? wins + losses;
+  const scored = bballNum(points?.scored);
+  const received = bballNum(points?.received);
+
+  return {
+    played,
+    wins,
+    losses,
+    scored,
+    received,
+    winPercentage: played > 0 ? bballRound1((wins / played) * 100) : 0,
+    pointsPerGame: played > 0 ? bballRound1(scored / played) : undefined,
+    pointsAllowedPerGame: played > 0 ? bballRound1(received / played) : undefined,
+    pointDifferential: played > 0 ? bballRound1((scored - received) / played) : 0,
+  };
+}
+
+export function buildBasketballTeam(
+  teamId: string,
+  raw: unknown,
+  options: { via?: string; teamName?: string; teamLogo?: string } = {},
+): BasketballTeamResponse {
+  const seasons: BasketballTeamSeasonStats[] = [];
+
+  for (const item of bballRows(raw)) {
+    const row = bballRecord(item);
+    if (!row) continue;
+    const total = bballRecord(row.total);
+    if (!total) continue;
+    seasons.push({
+      leagueId: row.leagueId != null ? String(row.leagueId) : undefined,
+      leagueName: bballStr(row.leagueName),
+      season: bballOptionalNumber(row.season),
+      total: mapBasketballStatRecord(total),
+      home: row.home ? mapBasketballStatRecord(row.home) : undefined,
+      away: row.away ? mapBasketballStatRecord(row.away) : undefined,
+    });
+  }
+
+  // Most recent season first, so the headline figures are current.
+  seasons.sort((a, b) => (b.season ?? 0) - (a.season ?? 0));
+
+  return {
+    team: { id: teamId, name: options.teamName ?? "Team", logo: options.teamLogo },
+    seasons,
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
+}

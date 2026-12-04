@@ -1,14 +1,22 @@
 import type { RequestHandler } from "express";
 import type {
+  BasketballFormResponse,
+  BasketballHeadToHeadResponse,
   BasketballLeaguesResponse,
+  BasketballMatchDetailResponse,
   BasketballMatchesResponse,
   BasketballStandingsResponse,
+  BasketballTeamResponse,
 } from "../../shared/sports-core";
 import {
+  buildBasketballForm,
   buildBasketballFormIndex,
+  buildBasketballHeadToHead,
   buildBasketballLeagues,
+  buildBasketballMatchDetail,
   buildBasketballMatches,
   buildBasketballStandings,
+  buildBasketballTeam,
   mapBasketballCountries,
 } from "../../shared/sports-core";
 import {
@@ -27,6 +35,12 @@ const matchesCache = createCache<BasketballMatchesResponse>(45 * 1000);
 const leaguesCache = createCache<BasketballLeaguesResponse>(6 * 60 * 60 * 1000);
 const countriesCache = createCache<{ countries: unknown[]; via: string }>(24 * 60 * 60 * 1000);
 const standingsCache = createCache<BasketballStandingsResponse>(30 * 60 * 1000);
+// A finished game's detail never changes; a live one changes constantly, so the
+// cache is short enough to keep a live page honest without hammering the feed.
+const detailCache = createCache<BasketballMatchDetailResponse>(20 * 1000);
+const formCache = createCache<BasketballFormResponse>(30 * 60 * 1000);
+const h2hCache = createCache<BasketballHeadToHeadResponse>(6 * 60 * 60 * 1000);
+const teamCache = createCache<BasketballTeamResponse>(60 * 60 * 1000);
 
 /**
  * Basketball lives under its own provider namespace. Every path here starts
@@ -359,3 +373,276 @@ async function basketballFormForLeague(leagueId: string, season: string) {
   }
   return {};
 }
+
+/**
+ * GET /api/basketball/matches/:matchId
+ *
+ * Detail is the list row plus venue, forecast, predictions, per-team
+ * statistics and news. The provider puts statistics on the match and also
+ * serves them from `/statistics/{id}`, so when the inline block is missing we
+ * fall back to the dedicated route rather than showing an empty panel.
+ */
+export const getBasketballMatchDetailHandler: RequestHandler = async (req, res) => {
+  const matchId = numericId(req.params.matchId);
+  if (!matchId) {
+    return res.status(400).json({ error: "matchId must be numeric", code: "BAD_REQUEST" });
+  }
+
+  const timezone = safeTimezone(req.query.timezone);
+
+  if (String(req.query.refresh ?? "") !== "1") {
+    const cached = detailCache.get(matchId);
+    if (cached) return res.json({ ...cached, cached: true });
+  }
+
+  const legs = [
+    async () => {
+      const direct = await highlightlyFetch<unknown>(`${BBALL}/matches/${matchId}`, { revalidateSeconds: 15 });
+      return direct.ok ? { raw: direct.data, via: "server" as const } : null;
+    },
+    async () => {
+      const relay = await fetchViaRelay<unknown>("basketball-match", { matchId });
+      return relay?.data ? { raw: relay.data, via: "relay" as const } : null;
+    },
+    async () => {
+      const snapshot = await fetchFromRelaySnapshot<unknown>(`basketball-match-${matchId}`);
+      return snapshot ? { raw: snapshot, via: "relay-snapshot" as const } : null;
+    },
+    async () => {
+      const snapshot = await fetchFromGithubSnapshot<unknown>(`basketball-match-${matchId}`);
+      return snapshot ? { raw: snapshot, via: "github-snapshot" as const } : null;
+    },
+  ];
+
+  let lastError: unknown = null;
+
+  for (const leg of legs) {
+    try {
+      const result = await leg();
+      if (!result) continue;
+
+      let payload = buildBasketballMatchDetail(matchId, result.raw, { timezone, via: result.via });
+      if (!payload) continue;
+
+      // Statistics can lag the match itself; fetch them separately if absent.
+      if (payload.statistics.length === 0) {
+        const stats = await basketballMatchStatistics(matchId);
+        if (stats) {
+          payload = buildBasketballMatchDetail(matchId, result.raw, {
+            timezone,
+            via: result.via,
+            statistics: stats,
+          }) ?? payload;
+        }
+      }
+
+      detailCache.set(matchId, payload);
+      void mirror(`basketball-match-${matchId}`, payload);
+      return res.json(payload);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  const direct = await highlightlyFetch<unknown>(`${BBALL}/matches/${matchId}`, { revalidateSeconds: 15 });
+  if (!direct.ok) {
+    return res.status(502).json({ ...describeUpstreamFailure(direct), code: "BASKETBALL_MATCH_UNAVAILABLE" });
+  }
+
+  console.error("basketball match detail failed", lastError);
+  return res.status(502).json({
+    error: "Basketball match detail is unavailable",
+    hint: "The provider returned a match this route could not read.",
+    code: "BASKETBALL_MATCH_UNAVAILABLE",
+  });
+};
+
+/** The dedicated per-match statistics route, used when the match has none. */
+async function basketballMatchStatistics(matchId: string): Promise<unknown | null> {
+  const direct = await highlightlyFetch<unknown>(`${BBALL}/statistics/${matchId}`, { revalidateSeconds: 300 });
+  if (direct.ok && Array.isArray(direct.data) && direct.data.length) return direct.data;
+
+  const relay = await fetchViaRelay<unknown>("basketball-statistics", { matchId });
+  if (relay?.data && Array.isArray(relay.data) && relay.data.length) return relay.data;
+
+  return null;
+}
+
+/**
+ * GET /api/basketball/teams/:teamId/form
+ * The last five finished games for one team, newest last.
+ */
+export const getBasketballTeamFormHandler: RequestHandler = async (req, res) => {
+  const teamId = numericId(req.params.teamId);
+  if (!teamId) {
+    return res.status(400).json({ error: "teamId must be numeric", code: "BAD_REQUEST" });
+  }
+
+  const timezone = safeTimezone(req.query.timezone);
+  const cacheKey = `${teamId}|${timezone}`;
+
+  if (String(req.query.refresh ?? "") !== "1") {
+    const cached = formCache.get(cacheKey);
+    if (cached) return res.json({ ...cached, cached: true });
+  }
+
+  const legs = [
+    async () => {
+      const direct = await highlightlyFetch<unknown>(`${BBALL}/last-five-games?teamId=${teamId}`, {
+        revalidateSeconds: 900,
+      });
+      return direct.ok ? { raw: direct.data, via: "server" as const } : null;
+    },
+    async () => {
+      const relay = await fetchViaRelay<unknown>("basketball-last-five", { teamId });
+      return relay?.data ? { raw: relay.data, via: "relay" as const } : null;
+    },
+    async () => {
+      const snapshot = await fetchFromGithubSnapshot<unknown>(`basketball-form-${teamId}`);
+      return snapshot ? { raw: snapshot, via: "github-snapshot" as const } : null;
+    },
+  ];
+
+  for (const leg of legs) {
+    const result = await leg();
+    if (!result) continue;
+    const payload = buildBasketballForm(teamId, result.raw, { timezone, via: result.via });
+    formCache.set(cacheKey, payload);
+    void mirror(`basketball-form-${teamId}`, payload);
+    return res.json(payload);
+  }
+
+  const direct = await highlightlyFetch<unknown>(`${BBALL}/last-five-games?teamId=${teamId}`, {
+    revalidateSeconds: 900,
+  });
+  // A team with no finished games is a real answer, not an outage.
+  if (direct.ok) {
+    return res.json(buildBasketballForm(teamId, direct.data, { timezone, via: "server" }));
+  }
+  return res.status(502).json({ ...describeUpstreamFailure(direct), code: "BASKETBALL_FORM_UNAVAILABLE" });
+};
+
+/**
+ * GET /api/basketball/head-to-head?teamOne=&teamTwo=
+ * The last ten meetings between two teams.
+ */
+export const getBasketballHeadToHeadHandler: RequestHandler = async (req, res) => {
+  const teamOne = numericId(req.query.teamOne as string | undefined);
+  const teamTwo = numericId(req.query.teamTwo as string | undefined);
+
+  if (!teamOne || !teamTwo) {
+    return res.status(400).json({
+      error: "teamOne and teamTwo are both required and must be numeric",
+      code: "BAD_REQUEST",
+    });
+  }
+  if (teamOne === teamTwo) {
+    return res.status(400).json({ error: "A team cannot play itself", code: "BAD_REQUEST" });
+  }
+
+  // The provider treats the pair as unordered, so sort the ids to make one
+  // cache entry serve both orderings.
+  const [a, b] = [teamOne, teamTwo].sort((x, y) => Number(x) - Number(y));
+  const timezone = safeTimezone(req.query.timezone);
+  const cacheKey = `${a}|${b}|${timezone}`;
+
+  if (String(req.query.refresh ?? "") !== "1") {
+    const cached = h2hCache.get(cacheKey);
+    if (cached) return res.json({ ...cached, cached: true });
+  }
+
+  const params = { teamOne: a, teamTwo: b };
+  const legs = [
+    async () => {
+      const direct = await highlightlyFetch<unknown>(
+        `${BBALL}/head-2-head?teamIdOne=${a}&teamIdTwo=${b}`,
+        { revalidateSeconds: 21_600 },
+      );
+      return direct.ok ? { raw: direct.data, via: "server" as const } : null;
+    },
+    async () => {
+      const relay = await fetchViaRelay<unknown>("basketball-head-to-head", params);
+      return relay?.data ? { raw: relay.data, via: "relay" as const } : null;
+    },
+    async () => {
+      const snapshot = await fetchFromGithubSnapshot<unknown>(`basketball-h2h-${a}-${b}`);
+      return snapshot ? { raw: snapshot, via: "github-snapshot" as const } : null;
+    },
+  ];
+
+  for (const leg of legs) {
+    const result = await leg();
+    if (!result) continue;
+    const payload = buildBasketballHeadToHead(a, b, result.raw, { timezone, via: result.via });
+    h2hCache.set(cacheKey, payload);
+    void mirror(`basketball-h2h-${a}-${b}`, payload);
+    return res.json(payload);
+  }
+
+  const direct = await highlightlyFetch<unknown>(
+    `${BBALL}/head-2-head?teamIdOne=${a}&teamIdTwo=${b}`,
+    { revalidateSeconds: 21_600 },
+  );
+  if (direct.ok) {
+    return res.json(buildBasketballHeadToHead(a, b, direct.data, { timezone, via: "server" }));
+  }
+  return res.status(502).json({ ...describeUpstreamFailure(direct), code: "BASKETBALL_H2H_UNAVAILABLE" });
+};
+
+/**
+ * GET /api/basketball/teams/:teamId/statistics?fromDate=YYYY-MM-DD
+ *
+ * `fromDate` is required by the provider, so it defaults to the start of the
+ * current season window rather than failing the request.
+ */
+export const getBasketballTeamStatisticsHandler: RequestHandler = async (req, res) => {
+  const teamId = numericId(req.params.teamId);
+  if (!teamId) {
+    return res.status(400).json({ error: "teamId must be numeric", code: "BAD_REQUEST" });
+  }
+
+  const timezone = safeTimezone(req.query.timezone);
+  const fromDate = isoDate(req.query.fromDate) ?? `${new Date().getUTCFullYear() - 1}-07-01`;
+  const cacheKey = `${teamId}|${fromDate}|${timezone}`;
+
+  if (String(req.query.refresh ?? "") !== "1") {
+    const cached = teamCache.get(cacheKey);
+    if (cached) return res.json({ ...cached, cached: true });
+  }
+
+  const legs = [
+    async () => {
+      const direct = await highlightlyFetch<unknown>(
+        `${BBALL}/teams/statistics/${teamId}?fromDate=${fromDate}&timezone=${encodeURIComponent(timezone)}`,
+        { revalidateSeconds: 3600 },
+      );
+      return direct.ok ? { raw: direct.data, via: "server" as const } : null;
+    },
+    async () => {
+      const relay = await fetchViaRelay<unknown>("basketball-team-stats", { teamId, fromDate, timezone });
+      return relay?.data ? { raw: relay.data, via: "relay" as const } : null;
+    },
+    async () => {
+      const snapshot = await fetchFromGithubSnapshot<unknown>(`basketball-team-${teamId}`);
+      return snapshot ? { raw: snapshot, via: "github-snapshot" as const } : null;
+    },
+  ];
+
+  for (const leg of legs) {
+    const result = await leg();
+    if (!result) continue;
+    const payload = buildBasketballTeam(teamId, result.raw, { via: result.via });
+    if (payload.seasons.length) {
+      teamCache.set(cacheKey, payload);
+      return res.json(payload);
+    }
+  }
+
+  const direct = await highlightlyFetch<unknown>(
+    `${BBALL}/teams/statistics/${teamId}?fromDate=${fromDate}&timezone=${encodeURIComponent(timezone)}`,
+    { revalidateSeconds: 3600 },
+  );
+  if (direct.ok) return res.json(buildBasketballTeam(teamId, direct.data, { via: "server" }));
+
+  return res.status(502).json({ ...describeUpstreamFailure(direct), code: "BASKETBALL_TEAM_UNAVAILABLE" });
+};

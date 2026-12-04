@@ -17,9 +17,13 @@
 
 import {
   buildBoxScore,
+  buildBasketballForm,
+  buildBasketballHeadToHead,
   buildBasketballLeagues,
+  buildBasketballMatchDetail,
   buildBasketballMatches,
   buildBasketballStandings,
+  buildBasketballTeam,
   mapBasketballCountries,
   zonesForTable,
   buildLiveMatchesResponse,
@@ -34,9 +38,13 @@ import {
   type MatchStatisticsResponse,
   type MomentumResponse,
   type PlayerResponse,
+  type BasketballFormResponse,
+  type BasketballHeadToHeadResponse,
   type BasketballLeaguesResponse,
+  type BasketballMatchDetailResponse,
   type BasketballMatchesResponse,
   type BasketballStandingsResponse,
+  type BasketballTeamResponse,
   type PlayerSearchResponse,
 } from '@shared/sports-core';
 
@@ -200,7 +208,13 @@ async function readSnapshotFile(
     );
     if (api.ok && api.data?.content) {
       try {
-        const text = atob(String(api.data.content).replace(/\n/g, ''));
+        // `atob` yields one char per byte, so decoding UTF-8 straight from it
+        // mangles every non-ASCII character (accents in team names, "°" in a
+        // temperature). Go through bytes and let TextDecoder do the decoding.
+        const binary = atob(String(api.data.content).replace(/\n/g, ''));
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+        const text = new TextDecoder('utf-8').decode(bytes);
         const parsed = JSON.parse(text);
         return parsed.payload ?? parsed;
       } catch {
@@ -1044,4 +1058,159 @@ export async function fetchBasketballCountries(): Promise<BasketballCountriesRes
   }
 
   throw upstreamFailure(server.data, relayFailure, 'Basketball countries are unavailable right now');
+}
+
+/* ---------------------- basketball match detail ---------------------- */
+
+export interface BasketballMatchDetailResult extends BasketballMatchDetailResponse {
+  source_: DataSource;
+}
+
+/**
+ * One game in full: score, quarter breakdown, venue, predictions, box score.
+ *
+ * The provider splits this across `/matches/{id}` and `/statistics/{id}`, but
+ * the server joins them, so the browser makes a single request.
+ */
+export async function fetchBasketballMatchDetail(
+  matchId: string,
+  timezone?: string,
+): Promise<BasketballMatchDetailResult> {
+  const query = timezone ? `?timezone=${encodeURIComponent(timezone)}` : '';
+  const server = await fetchJson(`/api/basketball/matches/${encodeURIComponent(matchId)}${query}`, SERVER_TIMEOUT_MS);
+  if (server.ok && server.data?.match) {
+    return { ...(server.data as BasketballMatchDetailResponse), source_: 'server' };
+  }
+
+  let relayFailure: any = null;
+  const relay = basketballRelayUrl('basketball-match', { matchId });
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = res.data;
+    if (res.ok && res.data) {
+      const built = buildBasketballMatchDetail(matchId, res.data, { timezone, via: 'relay' });
+      if (built) return { ...built, source_: 'relay' };
+    }
+  }
+
+  const snapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `basketball-match-${matchId}`,
+  );
+  if (snapshot?.match) {
+    return { ...(snapshot as BasketballMatchDetailResponse), source_: 'snapshot' };
+  }
+
+  throw upstreamFailure(server.data, relayFailure, 'Basketball match detail is unavailable right now');
+}
+
+export interface BasketballFormResult extends BasketballFormResponse {
+  source_: DataSource;
+}
+
+/** Last five finished games for a team, newest last. */
+export async function fetchBasketballForm(teamId: string, timezone?: string): Promise<BasketballFormResult> {
+  const query = timezone ? `?timezone=${encodeURIComponent(timezone)}` : '';
+  const server = await fetchJson(`/api/basketball/teams/${encodeURIComponent(teamId)}/form${query}`, SERVER_TIMEOUT_MS);
+  if (server.ok && server.data && Array.isArray(server.data.games)) {
+    return { ...(server.data as BasketballFormResponse), source_: 'server' };
+  }
+
+  let relayFailure: any = null;
+  const relay = basketballRelayUrl('basketball-last-five', { teamId });
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = res.data;
+    if (res.ok && res.data) {
+      return { ...buildBasketballForm(teamId, res.data, { timezone, via: 'relay' }), source_: 'relay' };
+    }
+  }
+
+  const snapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `basketball-form-${teamId}`,
+  );
+  if (snapshot?.games) {
+    return { ...(snapshot as BasketballFormResponse), source_: 'snapshot' };
+  }
+
+  throw upstreamFailure(server.data, relayFailure, 'Recent form is unavailable right now');
+}
+
+export interface BasketballHeadToHeadResult extends BasketballHeadToHeadResponse {
+  source_: DataSource;
+}
+
+export async function fetchBasketballHeadToHead(
+  teamOne: string,
+  teamTwo: string,
+): Promise<BasketballHeadToHeadResult> {
+  const query = `?teamOne=${encodeURIComponent(teamOne)}&teamTwo=${encodeURIComponent(teamTwo)}`;
+  const server = await fetchJson(`/api/basketball/head-to-head${query}`, SERVER_TIMEOUT_MS);
+  if (server.ok && server.data && Array.isArray(server.data.games)) {
+    return { ...(server.data as BasketballHeadToHeadResponse), source_: 'server' };
+  }
+
+  let relayFailure: any = null;
+  const relay = basketballRelayUrl('basketball-head-to-head', { teamOne, teamTwo });
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = res.data;
+    if (res.ok && res.data) {
+      return { ...buildBasketballHeadToHead(teamOne, teamTwo, res.data, { via: 'relay' }), source_: 'relay' };
+    }
+  }
+
+  const [a, b] = [teamOne, teamTwo].sort((x, y) => Number(x) - Number(y));
+  const snapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `basketball-h2h-${a}-${b}`,
+  );
+  if (snapshot?.games) {
+    return { ...(snapshot as BasketballHeadToHeadResponse), source_: 'snapshot' };
+  }
+
+  throw upstreamFailure(server.data, relayFailure, 'Head to head is unavailable right now');
+}
+
+export interface BasketballTeamResult extends BasketballTeamResponse {
+  source_: DataSource;
+}
+
+/** Season totals per league, split total/home/away. */
+export async function fetchBasketballTeam(teamId: string, fromDate?: string): Promise<BasketballTeamResult> {
+  const query = fromDate ? `?fromDate=${encodeURIComponent(fromDate)}` : '';
+  const server = await fetchJson(`/api/basketball/teams/${encodeURIComponent(teamId)}/statistics${query}`, SERVER_TIMEOUT_MS);
+  if (server.ok && server.data && Array.isArray(server.data.seasons)) {
+    return { ...(server.data as BasketballTeamResponse), source_: 'server' };
+  }
+
+  let relayFailure: any = null;
+  const relay = basketballRelayUrl('basketball-team-stats', fromDate ? { teamId, fromDate } : { teamId });
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = res.data;
+    if (res.ok && res.data) {
+      const built = buildBasketballTeam(teamId, res.data, { via: 'relay' });
+      if (built.seasons.length) return { ...built, source_: 'relay' };
+    }
+  }
+
+  const snapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `basketball-team-${teamId}`,
+  );
+  if (snapshot?.seasons?.length) {
+    return { ...(snapshot as BasketballTeamResponse), source_: 'snapshot' };
+  }
+
+  throw upstreamFailure(server.data, relayFailure, 'Team statistics are unavailable right now');
 }

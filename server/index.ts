@@ -10,9 +10,13 @@ import { getMatchMomentumHandler } from "./routes/momentum";
 import { getPlayerHandler, getPlayerSearchHandler } from "./routes/players";
 import {
   getBasketballCountriesHandler,
+  getBasketballHeadToHeadHandler,
   getBasketballLeaguesHandler,
+  getBasketballMatchDetailHandler,
   getBasketballMatchesHandler,
   getBasketballStandingsHandler,
+  getBasketballTeamFormHandler,
+  getBasketballTeamStatisticsHandler,
 } from "./routes/basketball";
 import { getCountriesHandler, getCountryLeaguesHandler } from "./routes/countries";
 import { getLeaguesHandler, getLeagueDetailHandler, getLeagueStandingsHandler, getLeagueTeamsHandler } from "./routes/leagues";
@@ -49,6 +53,10 @@ export function createServer() {
   app.get("/api/basketball/leagues", getBasketballLeaguesHandler);
   app.get("/api/basketball/matches", getBasketballMatchesHandler);
   app.get("/api/basketball/leagues/:leagueId/standings", getBasketballStandingsHandler);
+  app.get("/api/basketball/matches/:matchId", getBasketballMatchDetailHandler);
+  app.get("/api/basketball/teams/:teamId/form", getBasketballTeamFormHandler);
+  app.get("/api/basketball/teams/:teamId/statistics", getBasketballTeamStatisticsHandler);
+  app.get("/api/basketball/head-to-head", getBasketballHeadToHeadHandler);
   app.get("/api/matches/:matchId/statistics", getMatchStatisticsHandler);
   app.get("/api/matches/:matchId/box-score", getMatchBoxScoreHandler);
   app.get("/api/live-matches/health", getLiveMatchesHealthHandler);

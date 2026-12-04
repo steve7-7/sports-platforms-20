@@ -83,7 +83,10 @@ function MatchCard({ match }: { match: BasketballMatch }) {
   const awayWon = match.status === 'finished' && match.awayScore > match.homeScore;
 
   return (
-    <article className="bg-[#0f172e] border border-[#1e2940] rounded-xl p-4 hover:border-[#2e3a50] transition">
+    <Link
+      to={`/basketball/match/${encodeURIComponent(match.id)}`}
+      className="block bg-[#0f172e] border border-[#1e2940] rounded-xl p-4 hover:border-[#2e3a50] transition"
+    >
       <header className="flex items-center justify-between gap-2 mb-3">
         <p className="text-[11px] text-gray-500 truncate">
           {[match.country, match.league].filter(Boolean).join(' · ') || 'Basketball'}
@@ -139,7 +142,7 @@ function MatchCard({ match }: { match: BasketballMatch }) {
         </span>
         {match.stage && <span className="truncate ml-2">{match.stage}</span>}
       </footer>
-    </article>
+    </Link>
   );
 }
 

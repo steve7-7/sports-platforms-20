@@ -8,6 +8,11 @@
 //   ?route=basketball-leagues   &country=&season=&search=&limit=&offset=
 //   ?route=basketball-matches   &date=&timezone=&leagueId=&leagueName=&season=&country=&limit=
 //   ?route=basketball-standings &leagueId=&season=
+//   ?route=basketball-match      &matchId=
+//   ?route=basketball-statistics &matchId=
+//   ?route=basketball-last-five  &teamId=
+//   ?route=basketball-head-to-head &teamOne=&teamTwo=
+//   ?route=basketball-team-stats &teamId=&fromDate=&timezone=
 //
 // Each returns the provider payload (or the normalised table for standings),
 // and the app normalises from there.
@@ -173,10 +178,62 @@ async function serve(req: Request): Promise<Response> {
       return json(result.data);
     }
 
+    if (route === "basketball-match") {
+      const matchId = numericId(url.searchParams.get("matchId"));
+      if (!matchId) return json({ error: "Numeric matchId is required", code: "BAD_REQUEST" }, 400);
+      const result = await callUpstream<unknown>(`/matches/${encodeURIComponent(matchId)}`);
+      if (!result.ok) throw result;
+      return json(result.data);
+    }
+
+    if (route === "basketball-statistics") {
+      const matchId = numericId(url.searchParams.get("matchId"));
+      if (!matchId) return json({ error: "Numeric matchId is required", code: "BAD_REQUEST" }, 400);
+      const result = await callUpstream<unknown>(`/statistics/${encodeURIComponent(matchId)}`);
+      if (!result.ok) throw result;
+      return json(result.data);
+    }
+
+    if (route === "basketball-last-five") {
+      const teamId = numericId(url.searchParams.get("teamId"));
+      if (!teamId) return json({ error: "Numeric teamId is required", code: "BAD_REQUEST" }, 400);
+      const result = await callUpstream<unknown>(`/last-five-games?teamId=${encodeURIComponent(teamId)}`);
+      if (!result.ok) throw result;
+      return json(result.data);
+    }
+
+    if (route === "basketball-head-to-head") {
+      const teamOne = numericId(url.searchParams.get("teamOne"));
+      const teamTwo = numericId(url.searchParams.get("teamTwo"));
+      if (!teamOne || !teamTwo) {
+        return json({ error: "Numeric teamOne and teamTwo are required", code: "BAD_REQUEST" }, 400);
+      }
+      const result = await callUpstream<unknown>(
+        `/head-2-head?teamIdOne=${encodeURIComponent(teamOne)}&teamIdTwo=${encodeURIComponent(teamTwo)}`,
+      );
+      if (!result.ok) throw result;
+      return json(result.data);
+    }
+
+    if (route === "basketball-team-stats") {
+      const teamId = numericId(url.searchParams.get("teamId"));
+      if (!teamId) return json({ error: "Numeric teamId is required", code: "BAD_REQUEST" }, 400);
+      // fromDate is mandatory upstream; default to a year back rather than 400.
+      const fromDate = isoDate(url.searchParams.get("fromDate")) ?? `${new Date().getUTCFullYear() - 1}-07-01`;
+      const query = new URLSearchParams({ fromDate });
+      const timezone = (url.searchParams.get("timezone") ?? "").trim();
+      if (timezone) query.set("timezone", timezone);
+      const result = await callUpstream<unknown>(`/teams/statistics/${encodeURIComponent(teamId)}?${query}`);
+      if (!result.ok) throw result;
+      return json(result.data);
+    }
+
     return json(
       {
         error: `Unknown route "${route}"`,
-        hint: "Supported: basketball-countries, basketball-leagues, basketball-matches, basketball-standings.",
+        hint:
+          "Supported: basketball-countries, basketball-leagues, basketball-matches, basketball-standings, " +
+          "basketball-match, basketball-statistics, basketball-last-five, basketball-head-to-head, basketball-team-stats.",
         code: "NOT_FOUND",
       },
       404,

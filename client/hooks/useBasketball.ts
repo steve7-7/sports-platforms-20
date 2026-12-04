@@ -1,16 +1,24 @@
 import { useCallback, useEffect, useState } from 'react';
 import type {
   BasketballCountry,
+  BasketballFormResponse,
+  BasketballHeadToHeadResponse,
   BasketballLeague,
   BasketballMatch,
+  BasketballMatchDetailResponse,
   BasketballStandingsGroup,
+  BasketballTeamResponse,
 } from '@shared/sports-core';
 import {
   SportsApiError,
   fetchBasketballCountries,
+  fetchBasketballForm,
+  fetchBasketballHeadToHead,
   fetchBasketballLeagues,
+  fetchBasketballMatchDetail,
   fetchBasketballMatches,
   fetchBasketballStandings,
+  fetchBasketballTeam,
   type DataSource,
 } from '@/lib/sports-api';
 
@@ -258,4 +266,210 @@ export function useBasketballStandings(
   }, [leagueId, season]);
 
   return { groups, leagueName, season: resolvedSeason, loading, error, source, rateLimited };
+}
+
+export interface BasketballMatchDetailState {
+  detail: BasketballMatchDetailResponse | null;
+  loading: boolean;
+  error: string | null;
+  source: DataSource | null;
+  rateLimited: boolean;
+}
+
+/**
+ * One game. Live games refresh every 30 s because the clock and score move;
+ * a finished game is loaded once.
+ */
+export function useBasketballMatchDetail(matchId: string | undefined): BasketballMatchDetailState {
+  const [detail, setDetail] = useState<BasketballMatchDetailResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [source, setSource] = useState<DataSource | null>(null);
+  const [rateLimited, setRateLimited] = useState(false);
+
+  useEffect(() => {
+    if (!matchId) {
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
+
+    const load = async (initial: boolean) => {
+      if (initial) setLoading(true);
+      try {
+        const payload = await fetchBasketballMatchDetail(matchId);
+        if (cancelled) return;
+        setDetail(payload);
+        setSource(payload.source_);
+        setRateLimited(false);
+        setError(null);
+
+        // Only a live game is worth polling; anything else is frozen.
+        if (payload.match.status === 'live' && !timer) {
+          timer = setInterval(() => load(false), 30_000);
+        } else if (payload.match.status !== 'live' && timer) {
+          clearInterval(timer);
+          timer = undefined;
+        }
+      } catch (err) {
+        if (cancelled) return;
+        const { message, rateLimited: limited } = describe(err, 'Match detail is unavailable');
+        setRateLimited(limited);
+        setError(message);
+        if (initial) setDetail(null);
+      } finally {
+        if (initial && !cancelled) setLoading(false);
+      }
+    };
+
+    setDetail(null);
+    setError(null);
+    load(true);
+
+    return () => {
+      cancelled = true;
+      if (timer) clearInterval(timer);
+    };
+  }, [matchId]);
+
+  return { detail, loading, error, source, rateLimited };
+}
+
+export interface BasketballFormState {
+  form: BasketballFormResponse | null;
+  loading: boolean;
+  error: string | null;
+  available: boolean;
+}
+
+/** Recent form for a team. Absence is normal for a new side, so it is flagged, not thrown. */
+export function useBasketballForm(teamId: string | undefined): BasketballFormState {
+  const [form, setForm] = useState<BasketballFormResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!teamId) {
+      setForm(null);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+
+    fetchBasketballForm(teamId)
+      .then((payload) => {
+        if (cancelled) return;
+        setForm(payload);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(describe(err, 'Form is unavailable').message);
+        setForm(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [teamId]);
+
+  return { form, loading, error, available: Boolean(teamId) && (!form || form.games.length > 0) };
+}
+
+export interface BasketballHeadToHeadState {
+  head: BasketballHeadToHeadResponse | null;
+  loading: boolean;
+  error: string | null;
+}
+
+export function useBasketballHeadToHead(
+  teamOne: string | undefined,
+  teamTwo: string | undefined,
+): BasketballHeadToHeadState {
+  const [head, setHead] = useState<BasketballHeadToHeadResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!teamOne || !teamTwo || teamOne === teamTwo) {
+      setHead(null);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+
+    fetchBasketballHeadToHead(teamOne, teamTwo)
+      .then((payload) => {
+        if (cancelled) return;
+        setHead(payload);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(describe(err, 'Head to head is unavailable').message);
+        setHead(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [teamOne, teamTwo]);
+
+  return { head, loading, error };
+}
+
+export interface BasketballTeamStatsState {
+  team: BasketballTeamResponse | null;
+  loading: boolean;
+  error: string | null;
+}
+
+export function useBasketballTeamStats(teamId: string | undefined): BasketballTeamStatsState {
+  const [team, setTeam] = useState<BasketballTeamResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!teamId) {
+      setTeam(null);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+
+    fetchBasketballTeam(teamId)
+      .then((payload) => {
+        if (cancelled) return;
+        setTeam(payload);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(describe(err, 'Team statistics are unavailable').message);
+        setTeam(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [teamId]);
+
+  return { team, loading, error };
 }
