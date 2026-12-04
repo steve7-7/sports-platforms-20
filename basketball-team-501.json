@@ -1,0 +1,66 @@
+{
+  "payload": {
+    "team": {
+      "id": "501",
+      "name": "Real Madrid"
+    },
+    "seasons": [
+      {
+        "leagueId": "8090",
+        "leagueName": "Liga ACB",
+        "season": 2025,
+        "total": {
+          "played": 17,
+          "wins": 14,
+          "losses": 3,
+          "scored": 1489,
+          "received": 1351,
+          "winPercentage": 82.4,
+          "pointsPerGame": 87.6,
+          "pointsAllowedPerGame": 79.5,
+          "pointDifferential": 8.1
+        },
+        "home": {
+          "played": 9,
+          "wins": 8,
+          "losses": 1,
+          "scored": 800,
+          "received": 700,
+          "winPercentage": 88.9,
+          "pointsPerGame": 88.9,
+          "pointsAllowedPerGame": 77.8,
+          "pointDifferential": 11.1
+        },
+        "away": {
+          "played": 8,
+          "wins": 6,
+          "losses": 2,
+          "scored": 689,
+          "received": 651,
+          "winPercentage": 75,
+          "pointsPerGame": 86.1,
+          "pointsAllowedPerGame": 81.4,
+          "pointDifferential": 4.8
+        }
+      },
+      {
+        "leagueId": "8090",
+        "leagueName": "Liga ACB",
+        "season": 2024,
+        "total": {
+          "played": 34,
+          "wins": 24,
+          "losses": 10,
+          "scored": 2900,
+          "received": 2800,
+          "winPercentage": 70.6,
+          "pointsPerGame": 85.3,
+          "pointsAllowedPerGame": 82.4,
+          "pointDifferential": 2.9
+        }
+      }
+    ],
+    "updatedAt": "2026-12-04T01:13:16.548Z",
+    "via": "snapshot"
+  }
+}
