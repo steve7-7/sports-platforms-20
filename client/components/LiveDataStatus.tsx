@@ -80,9 +80,12 @@ export default function LiveDataStatus() {
           <Cloud className="w-3 h-3" />
           {relayConfigured ? (health.relay.ok ? 'relay: ok' : 'relay: failed') : 'relay: not set'}
         </span>
-        <span className="flex items-center gap-1 text-xs opacity-80">
+        <span
+          className="flex items-center gap-1 text-xs opacity-80"
+          title="Snapshots are only read when the provider and the relay both fail; they are never preferred over a live answer."
+        >
           <Archive className="w-3 h-3" />
-          snapshot: fallback
+          snapshot: last resort
         </span>
 
         {activeLeg?.liveMatches != null && (

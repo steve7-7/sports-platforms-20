@@ -104,22 +104,19 @@ export const getBasketballCountriesHandler: RequestHandler = async (req, res) =>
   }
 
   const direct = await highlightlyFetch<unknown>(`${BBALL}/countries`, { revalidateSeconds: 86_400 });
-  if (direct.ok && direct.data) {
-    const countries = mapBasketballCountries(direct.data);
-    if (countries.length) {
-      const payload = { countries, via: "server" as const };
-      countriesCache.set("countries", payload);
-      return res.json(payload);
-    }
+  // A working provider wins even with a short list; snapshots are last resort.
+  if (direct.ok) {
+    const payload = { countries: mapBasketballCountries(direct.data), via: "server" as const };
+    countriesCache.set("countries", payload);
+    return res.json(payload);
   }
 
   const relay = await fetchViaRelay<unknown>("basketball-countries");
   if (relay?.data) {
-    const countries = mapBasketballCountries(relay.data);
-    if (countries.length) return res.json({ countries, via: "relay" });
+    return res.json({ countries: mapBasketballCountries(relay.data), via: "relay" });
   }
 
-  const failures = direct.ok ? [] : [describeUpstreamFailure(direct).error];
+  const failures = [describeUpstreamFailure(direct).error];
   return res.status(502).json({
     error: failures[0] || "Basketball countries are unavailable",
     hint: "The country list refreshes once a day.",
@@ -150,12 +147,10 @@ export const getBasketballLeaguesHandler: RequestHandler = async (req, res) => {
   }
 
   const direct = await highlightlyFetch<unknown>(`${BBALL}/leagues?${params}`, { revalidateSeconds: 21_600 });
-  if (direct.ok && direct.data) {
+  if (direct.ok) {
     const payload = buildBasketballLeagues(direct.data, { limit, offset, via: "server" });
-    if (payload.leagues.length) {
-      leaguesCache.set(cacheKey, payload);
-      return res.json(payload);
-    }
+    leaguesCache.set(cacheKey, payload);
+    return res.json(payload);
   }
 
   const relayParams: Record<string, string> = { limit: String(limit), offset: String(offset) };
@@ -166,10 +161,8 @@ export const getBasketballLeaguesHandler: RequestHandler = async (req, res) => {
   const relay = await fetchViaRelay<unknown>("basketball-leagues", relayParams);
   if (relay?.data) {
     const payload = buildBasketballLeagues(relay.data, { limit, offset, via: "relay" });
-    if (payload.leagues.length) {
-      leaguesCache.set(cacheKey, payload);
-      return res.json(payload);
-    }
+    leaguesCache.set(cacheKey, payload);
+    return res.json(payload);
   }
 
   for (const via of ["relay-snapshot", "github-snapshot"] as const) {
@@ -177,18 +170,14 @@ export const getBasketballLeaguesHandler: RequestHandler = async (req, res) => {
       via === "relay-snapshot"
         ? await fetchFromRelaySnapshot<unknown>(`basketball-leagues`)
         : await fetchFromGithubSnapshot<unknown>(`basketball-leagues`);
-    const payload = buildBasketballLeagues(snapshot, { limit, offset, via });
-    if (payload.leagues.length) {
+    if (snapshot) {
+      const payload = buildBasketballLeagues(snapshot, { limit, offset, via });
       leaguesCache.set(cacheKey, payload);
       return res.json(payload);
     }
   }
 
-  return res.status(502).json(
-    direct.ok
-      ? { error: "No basketball leagues matched those filters", code: "BASKETBALL_LEAGUES_EMPTY" }
-      : { ...describeUpstreamFailure(direct), code: "BASKETBALL_LEAGUES_UNAVAILABLE" },
-  );
+  return res.status(502).json({ ...describeUpstreamFailure(direct), code: "BASKETBALL_LEAGUES_UNAVAILABLE" });
 };
 
 /**
@@ -226,11 +215,12 @@ export const getBasketballMatchesHandler: RequestHandler = async (req, res) => {
   const direct = await highlightlyFetch<unknown>(`${BBALL}/matches?${params}`, { revalidateSeconds: 45 });
   if (direct.ok && direct.data) {
     const payload = buildBasketballMatches(direct.data, { date, timezone, via: "server" });
-    if (payload.count) {
-      matchesCache.set(cacheKey, payload);
-      void mirror(`basketball-matches-${date}`, payload);
-      return res.json(payload);
-    }
+    // The provider answered. An empty day is a real answer — a rest day or the
+    // off-season — so it must not trigger the snapshot fallback, which would
+    // replace a correct "nothing today" with an unrelated day's scores.
+    matchesCache.set(cacheKey, payload);
+    void mirror(`basketball-matches-${date}`, payload);
+    return res.json(payload);
   }
 
   const relayParams: Record<string, string> = { date, timezone, limit: String(limit) };
@@ -241,11 +231,10 @@ export const getBasketballMatchesHandler: RequestHandler = async (req, res) => {
 
   const relay = await fetchViaRelay<unknown>("basketball-matches", relayParams);
   if (relay?.data) {
+    // An empty day is a valid answer: basketball has an off-season.
     const payload = buildBasketballMatches(relay.data, { date, timezone, via: "relay" });
-    if (payload.count) {
-      matchesCache.set(cacheKey, payload);
-      return res.json(payload);
-    }
+    matchesCache.set(cacheKey, payload);
+    return res.json(payload);
   }
 
   for (const via of ["relay-snapshot", "github-snapshot"] as const) {
@@ -253,20 +242,16 @@ export const getBasketballMatchesHandler: RequestHandler = async (req, res) => {
       via === "relay-snapshot"
         ? await fetchFromRelaySnapshot<unknown>(`basketball-matches-${date}`)
         : await fetchFromGithubSnapshot<unknown>(`basketball-matches-${date}`);
-    const payload = buildBasketballMatches(snapshot, { date, timezone, via });
-    if (payload.count) {
+    // A snapshot is accepted on shape, not on having rows: a captured empty day
+    // is still a better answer than "unavailable".
+    if (snapshot) {
+      const payload = buildBasketballMatches(snapshot, { date, timezone, via });
       matchesCache.set(cacheKey, payload);
       return res.json(payload);
     }
   }
 
-  // An empty day is a valid answer, not an error: basketball has an off-season.
-  if (direct.ok) {
-    const empty = buildBasketballMatches([], { date, timezone, via: "server" });
-    matchesCache.set(cacheKey, empty);
-    return res.json(empty);
-  }
-
+  // Every live leg failed, so the provider genuinely could not be reached.
   return res.status(502).json({ ...describeUpstreamFailure(direct), code: "BASKETBALL_MATCHES_UNAVAILABLE" });
 };
 
@@ -304,22 +289,20 @@ export const getBasketballStandingsHandler: RequestHandler = async (req, res) =>
     basketballFormForLeague(leagueId, season),
   ]);
 
-  if (direct.ok && direct.data) {
+  if (direct.ok) {
+    // A competition can legitimately publish an empty table (a cup, an
+    // unfinished season). Say so rather than pretending the provider failed.
     const payload = buildBasketballStandings(leagueId, season, direct.data, { via: "server", formIndex });
-    if (payload.groups.length) {
-      standingsCache.set(cacheKey, payload);
-      void mirror(`basketball-standings-${leagueId}-${season}`, payload);
-      return res.json(payload);
-    }
+    standingsCache.set(cacheKey, payload);
+    void mirror(`basketball-standings-${leagueId}-${season}`, payload);
+    return res.json(payload);
   }
 
   const relay = await fetchViaRelay<unknown>("basketball-standings", { leagueId, season });
   if (relay?.data) {
     const payload = buildBasketballStandings(leagueId, season, relay.data, { via: "relay", formIndex });
-    if (payload.groups.length) {
-      standingsCache.set(cacheKey, payload);
-      return res.json(payload);
-    }
+    standingsCache.set(cacheKey, payload);
+    return res.json(payload);
   }
 
   for (const via of ["relay-snapshot", "github-snapshot"] as const) {
@@ -327,17 +310,11 @@ export const getBasketballStandingsHandler: RequestHandler = async (req, res) =>
       via === "relay-snapshot"
         ? await fetchFromRelaySnapshot<unknown>(`basketball-standings-${leagueId}-${season}`)
         : await fetchFromGithubSnapshot<unknown>(`basketball-standings-${leagueId}-${season}`);
-    const payload = buildBasketballStandings(leagueId, season, snapshot, { via, formIndex });
-    if (payload.groups.length) {
+    if (snapshot) {
+      const payload = buildBasketballStandings(leagueId, season, snapshot, { via, formIndex });
       standingsCache.set(cacheKey, payload);
       return res.json(payload);
     }
-  }
-
-  // A competition can legitimately publish an empty table (a cup, an
-  // unfinished season). Say so rather than pretending the provider failed.
-  if (direct.ok) {
-    return res.json(buildBasketballStandings(leagueId, season, direct.data, { via: "server", formIndex }));
   }
 
   return res.status(502).json({ ...describeUpstreamFailure(direct), code: "BASKETBALL_STANDINGS_UNAVAILABLE" });
@@ -610,12 +587,14 @@ export const getBasketballTeamStatisticsHandler: RequestHandler = async (req, re
     if (cached) return res.json({ ...cached, cached: true });
   }
 
+  let providerFailure: Awaited<ReturnType<typeof highlightlyFetch>> | null = null;
   const legs = [
     async () => {
       const direct = await highlightlyFetch<unknown>(
         `${BBALL}/teams/statistics/${teamId}?fromDate=${fromDate}&timezone=${encodeURIComponent(timezone)}`,
         { revalidateSeconds: 3600 },
       );
+      if (!direct.ok) providerFailure = direct;
       return direct.ok ? { raw: direct.data, via: "server" as const } : null;
     },
     async () => {
@@ -628,21 +607,18 @@ export const getBasketballTeamStatisticsHandler: RequestHandler = async (req, re
     },
   ];
 
+  // First leg that answers wins — an empty season list is still an answer, and
+  // a snapshot only gets a say once the provider and the relay have both failed.
   for (const leg of legs) {
     const result = await leg();
     if (!result) continue;
     const payload = buildBasketballTeam(teamId, result.raw, { via: result.via });
-    if (payload.seasons.length) {
-      teamCache.set(cacheKey, payload);
-      return res.json(payload);
-    }
+    teamCache.set(cacheKey, payload);
+    return res.json(payload);
   }
 
-  const direct = await highlightlyFetch<unknown>(
-    `${BBALL}/teams/statistics/${teamId}?fromDate=${fromDate}&timezone=${encodeURIComponent(timezone)}`,
-    { revalidateSeconds: 3600 },
-  );
-  if (direct.ok) return res.json(buildBasketballTeam(teamId, direct.data, { via: "server" }));
-
-  return res.status(502).json({ ...describeUpstreamFailure(direct), code: "BASKETBALL_TEAM_UNAVAILABLE" });
+  return res.status(502).json({
+    ...(providerFailure ? describeUpstreamFailure(providerFailure) : { error: "Team statistics are unavailable" }),
+    code: "BASKETBALL_TEAM_UNAVAILABLE",
+  });
 };

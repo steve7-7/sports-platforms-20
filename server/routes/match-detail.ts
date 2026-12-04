@@ -79,7 +79,8 @@ async function fetchEventFeed(matchId: string, timezone: string): Promise<{ even
   }
 
   const relay = await fetchViaRelay<{ events?: MatchEvent[] }>("events", { matchId, timezone });
-  if (relay?.data && Array.isArray(relay.data.events) && relay.data.events.length) {
+  // No events yet is still a live answer; a snapshot must not replace it.
+  if (relay?.data && Array.isArray(relay.data.events)) {
     // The relay already returns normalised events.
     const payload = buildMatchDetail({ id: matchId, state: { description: "In progress" } }, { timezone });
     return {

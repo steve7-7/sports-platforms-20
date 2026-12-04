@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type { PlayerMarketValue, PlayerSeasonRow } from '@shared/sports-core';
 import { usePlayer } from '@/hooks/usePlayer';
+import SnapshotBadge from '@/components/SnapshotBadge';
 
 const POSITION_COLOURS: Record<string, string> = {
   Goalkeeper: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
@@ -189,7 +190,7 @@ function LoadingSkeleton() {
 
 export default function Player() {
   const { playerId } = useParams();
-  const { player, loading, error, source, refetch } = usePlayer(playerId);
+  const { player, loading, error, source, snapshot, refetch } = usePlayer(playerId);
   const [tab, setTab] = useState<'seasons' | 'career' | 'transfers'>('seasons');
 
   if (!playerId) {
@@ -221,14 +222,7 @@ export default function Player() {
               )}
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              {source === 'snapshot' && (
-                <span
-                  className="text-[10px] uppercase tracking-wide px-2 py-0.5 rounded border border-amber-400/30 bg-amber-400/10 text-amber-300/90 cursor-help"
-                  title="Served from a saved snapshot because the provider is unreachable. Figures may be stale."
-                >
-                  Snapshot
-                </span>
-              )}
+              <SnapshotBadge source={source} info={snapshot} />
               <button
                 onClick={refetch}
                 className="text-[11px] text-gray-400 hover:text-[#00ff88] transition"

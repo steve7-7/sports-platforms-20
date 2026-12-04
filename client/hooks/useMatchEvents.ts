@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MatchDetailResponse, MatchEvent } from '@shared/sports-core';
-import { fetchMatchDetail, type DataSource } from '@/lib/sports-api';
+import { fetchMatchDetail, snapshotInfo, type DataSource, type SnapshotInfo } from '@/lib/sports-api';
 
 export interface UseMatchEventsOptions {
   /** Poll interval in ms. The provider refreshes events once a minute. */
@@ -22,6 +22,7 @@ export function useMatchEvents(matchId: string | undefined, options: UseMatchEve
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [source, setSource] = useState<DataSource | null>(null);
+  const [snapshot, setSnapshot] = useState<SnapshotInfo | null>(null);
   /** Events that arrived since the previous poll (newest last). */
   const [newEvents, setNewEvents] = useState<MatchEvent[]>([]);
   const seenIds = useRef<Set<string>>(new Set());
@@ -34,6 +35,7 @@ export function useMatchEvents(matchId: string | undefined, options: UseMatchEve
       const payload = await fetchMatchDetail(matchId, { timezone, date });
       setDetail(payload);
       setSource(payload.source_);
+      setSnapshot(snapshotInfo(payload) ?? null);
       setError(null);
 
       const incoming = payload.events || [];
@@ -98,6 +100,7 @@ export function useMatchEvents(matchId: string | undefined, options: UseMatchEve
     loading,
     error,
     source,
+    snapshot,
     newEvents,
     updatedAt: detail?.updatedAt || null,
     refetch: () => load(false),

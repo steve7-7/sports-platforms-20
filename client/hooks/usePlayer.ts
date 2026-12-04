@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { PlayerResponse, PlayerSearchResponse } from '@shared/sports-core';
-import { fetchPlayer, searchPlayers, type DataSource } from '@/lib/sports-api';
+import { fetchPlayer, searchPlayers, snapshotInfo, type DataSource, type SnapshotInfo } from '@/lib/sports-api';
 
 /**
  * Player profile. Player detail refreshes once a day upstream, so there is no
@@ -11,6 +11,7 @@ export function usePlayer(playerId: string | undefined) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [source, setSource] = useState<DataSource | null>(null);
+  const [snapshot, setSnapshot] = useState<SnapshotInfo | null>(null);
 
   const load = async (initial = false) => {
     if (!playerId) return;
@@ -19,6 +20,7 @@ export function usePlayer(playerId: string | undefined) {
       const payload = await fetchPlayer(playerId);
       setPlayer(payload);
       setSource(payload.source_);
+      setSnapshot(snapshotInfo(payload) ?? null);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Player unavailable');
@@ -34,7 +36,7 @@ export function usePlayer(playerId: string | undefined) {
     load(true);
   }, [playerId]);
 
-  return { player, loading, error, source, refetch: () => load(false) };
+  return { player, loading, error, source, snapshot, refetch: () => load(false) };
 }
 
 /**

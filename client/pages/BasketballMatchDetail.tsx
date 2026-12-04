@@ -8,6 +8,7 @@ import type {
   BasketballTeamStats,
 } from '@shared/sports-core';
 import { useBasketballForm, useBasketballHeadToHead, useBasketballMatchDetail } from '@/hooks/useBasketball';
+import SnapshotBadge from '@/components/SnapshotBadge';
 
 /* ------------------------------ helpers ------------------------------ */
 
@@ -274,7 +275,7 @@ function Predictions({ predictions, home, away }: { predictions: BasketballPredi
 
 export default function BasketballMatchDetail() {
   const { matchId } = useParams<{ matchId: string }>();
-  const { detail, loading, error, rateLimited, source } = useBasketballMatchDetail(matchId);
+  const { detail, loading, error, rateLimited, source, snapshot } = useBasketballMatchDetail(matchId);
 
   const match = detail?.match;
   const { form: homeForm } = useBasketballForm(match?.homeTeamId);
@@ -309,7 +310,8 @@ export default function BasketballMatchDetail() {
                 {live && clock && <span className="text-gray-400 tabular-nums">{clock} left</span>}
                 {match.overtime && <span className="text-amber-300">Overtime</span>}
                 <span className="text-gray-500">{kickoffLabel(match.kickoff)}</span>
-                {source && <span className="text-gray-600">via {source}</span>}
+                {source && source !== 'snapshot' && <span className="text-gray-600">via {source}</span>}
+                <SnapshotBadge source={source} info={snapshot} />
               </div>
             </>
           )}

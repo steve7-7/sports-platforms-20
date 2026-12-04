@@ -3206,8 +3206,13 @@ export function buildBasketballMatchDetail(
   raw: unknown,
   options: { timezone?: string; via?: string; statistics?: unknown } = {},
 ): BasketballMatchDetailResponse | null {
-  // The single-match route wraps the match in an array.
-  const first = bballRecord(bballRows(raw)[0]) ?? bballRecord(raw);
+  // Accepted shapes, in order: an array (the list routes), `{ data: [...] }`,
+  // and the `{ match: {...} }` envelope this function itself returns — the last
+  // one is what a saved `basketball-match-<id>` snapshot contains, so a capture
+  // can be rebuilt identically to the live answer.
+  const envelope = bballRecord(raw);
+  const wrapped = envelope && typeof envelope.match === "object" ? bballRecord(envelope.match) : null;
+  const first = wrapped ?? bballRecord(bballRows(raw)[0]) ?? envelope;
   if (!first || (!first.homeTeam && !first.awayTeam)) return null;
 
   const match = mapBasketballMatch(first as unknown as EnvBasketballMatch, options.timezone || "UTC");

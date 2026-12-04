@@ -19,7 +19,9 @@ import {
   fetchBasketballMatches,
   fetchBasketballStandings,
   fetchBasketballTeam,
+  snapshotInfo,
   type DataSource,
+  type SnapshotInfo,
 } from '@/lib/sports-api';
 
 const POLL_MS = 30_000;
@@ -40,6 +42,7 @@ export interface BasketballMatchesState {
   loading: boolean;
   error: string | null;
   source: DataSource | null;
+  snapshot: SnapshotInfo | null;
   rateLimited: boolean;
   updatedAt: string | null;
   refetch: () => void;
@@ -63,6 +66,7 @@ export function useBasketballMatches(
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [source, setSource] = useState<DataSource | null>(null);
+  const [snapshot, setSnapshot] = useState<SnapshotInfo | null>(null);
   const [rateLimited, setRateLimited] = useState(false);
   const [tick, setTick] = useState(0);
 
@@ -82,6 +86,7 @@ export function useBasketballMatches(
         setTimezone(payload.timezone ?? null);
         setUpdatedAt(payload.updatedAt ?? null);
         setSource(payload.source_);
+        setSnapshot(snapshotInfo(payload) ?? null);
         setRateLimited(false);
         setError(null);
       } catch (err) {
@@ -109,7 +114,7 @@ export function useBasketballMatches(
     };
   }, [date, leagueId, leagueName, season, tick]);
 
-  return { matches, liveCount, timezone, loading, error, source, rateLimited, updatedAt, refetch };
+  return { matches, liveCount, timezone, loading, error, source, snapshot, rateLimited, updatedAt, refetch };
 }
 
 export interface BasketballLeaguesState {
@@ -118,6 +123,7 @@ export interface BasketballLeaguesState {
   loading: boolean;
   error: string | null;
   source: DataSource | null;
+  snapshot: SnapshotInfo | null;
   refetch: () => void;
 }
 
@@ -131,6 +137,7 @@ export function useBasketballLeagues(
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [source, setSource] = useState<DataSource | null>(null);
+  const [snapshot, setSnapshot] = useState<SnapshotInfo | null>(null);
   const [tick, setTick] = useState(0);
 
   const refetch = useCallback(() => setTick((n) => n + 1), []);
@@ -145,6 +152,7 @@ export function useBasketballLeagues(
         setLeagues(payload.leagues);
         setTotal(payload.total);
         setSource(payload.source_);
+        setSnapshot(snapshotInfo(payload) ?? null);
         setError(null);
       })
       .catch((err: unknown) => {
@@ -161,7 +169,7 @@ export function useBasketballLeagues(
     };
   }, [country, search, limit, tick]);
 
-  return { leagues, total, loading, error, source, refetch };
+  return { leagues, total, loading, error, source, snapshot, refetch };
 }
 
 export interface BasketballCountriesState {
@@ -169,6 +177,7 @@ export interface BasketballCountriesState {
   loading: boolean;
   error: string | null;
   source: DataSource | null;
+  snapshot: SnapshotInfo | null;
 }
 
 export function useBasketballCountries(): BasketballCountriesState {
@@ -176,6 +185,7 @@ export function useBasketballCountries(): BasketballCountriesState {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [source, setSource] = useState<DataSource | null>(null);
+  const [snapshot, setSnapshot] = useState<SnapshotInfo | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -185,6 +195,7 @@ export function useBasketballCountries(): BasketballCountriesState {
         if (cancelled) return;
         setCountries(payload.countries);
         setSource(payload.source_);
+        setSnapshot(snapshotInfo(payload) ?? null);
         setError(null);
       })
       .catch((err: unknown) => {
@@ -200,7 +211,7 @@ export function useBasketballCountries(): BasketballCountriesState {
     };
   }, []);
 
-  return { countries, loading, error, source };
+  return { countries, loading, error, source, snapshot };
 }
 
 export interface BasketballStandingsState {
@@ -210,6 +221,7 @@ export interface BasketballStandingsState {
   loading: boolean;
   error: string | null;
   source: DataSource | null;
+  snapshot: SnapshotInfo | null;
   rateLimited: boolean;
 }
 
@@ -227,6 +239,7 @@ export function useBasketballStandings(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [source, setSource] = useState<DataSource | null>(null);
+  const [snapshot, setSnapshot] = useState<SnapshotInfo | null>(null);
   const [rateLimited, setRateLimited] = useState(false);
 
   useEffect(() => {
@@ -246,6 +259,7 @@ export function useBasketballStandings(
         setLeagueName(payload.league?.name ?? null);
         setResolvedSeason(payload.league?.season ?? (Number(season) || null));
         setSource(payload.source_);
+        setSnapshot(snapshotInfo(payload) ?? null);
         setRateLimited(false);
         setError(null);
       })
@@ -265,7 +279,7 @@ export function useBasketballStandings(
     };
   }, [leagueId, season]);
 
-  return { groups, leagueName, season: resolvedSeason, loading, error, source, rateLimited };
+  return { groups, leagueName, season: resolvedSeason, loading, error, source, snapshot, rateLimited };
 }
 
 export interface BasketballMatchDetailState {
@@ -273,6 +287,7 @@ export interface BasketballMatchDetailState {
   loading: boolean;
   error: string | null;
   source: DataSource | null;
+  snapshot: SnapshotInfo | null;
   rateLimited: boolean;
 }
 
@@ -285,6 +300,7 @@ export function useBasketballMatchDetail(matchId: string | undefined): Basketbal
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [source, setSource] = useState<DataSource | null>(null);
+  const [snapshot, setSnapshot] = useState<SnapshotInfo | null>(null);
   const [rateLimited, setRateLimited] = useState(false);
 
   useEffect(() => {
@@ -303,6 +319,7 @@ export function useBasketballMatchDetail(matchId: string | undefined): Basketbal
         if (cancelled) return;
         setDetail(payload);
         setSource(payload.source_);
+        setSnapshot(snapshotInfo(payload) ?? null);
         setRateLimited(false);
         setError(null);
 
@@ -334,7 +351,7 @@ export function useBasketballMatchDetail(matchId: string | undefined): Basketbal
     };
   }, [matchId]);
 
-  return { detail, loading, error, source, rateLimited };
+  return { detail, loading, error, source, snapshot, rateLimited };
 }
 
 export interface BasketballFormState {

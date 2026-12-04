@@ -9,6 +9,7 @@ import LeagueStandings from '@/components/LeagueStandings';
 import TopScorers from '@/components/TopScorers';
 import HeroSection from '@/components/HeroSection';
 import LiveDataStatus from '@/components/LiveDataStatus';
+import SnapshotBadge from '@/components/SnapshotBadge';
 import { useLiveMatches } from '@/hooks/useLiveMatches';
 import { useLeagues } from '@/hooks/useLeagues';
 import MatchSkeleton from '@/components/MatchSkeleton';
@@ -43,7 +44,7 @@ const stats = [
 export default function Index() {
   const [activeTab, setActiveTab] = useState('all');
   const navigate = useNavigate();
-  const { matches, loading, error, liveCount, source, updatedAt } = useLiveMatches({
+  const { matches, loading, error, liveCount, source, snapshot, updatedAt } = useLiveMatches({
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
   const { leagues, loading: leaguesLoading, error: leaguesError } = useLeagues();
@@ -226,21 +227,25 @@ export default function Index() {
                   </span>
                 )}
                 <span>{matches.length} matches</span>
-                {source && (
-                  <span
-                    title={
-                      source === 'relay'
-                        ? 'Served by the Supabase relay because the app server cannot reach the sports API from this network'
-                        : `Fetched by the app server${updatedAt ? ` at ${new Date(updatedAt).toLocaleTimeString()}` : ''}`
-                    }
-                    className={`px-2 py-0.5 rounded border ${
-                      source === 'relay'
-                        ? 'border-purple-500/40 text-purple-300 bg-purple-500/10'
-                        : 'border-emerald-500/40 text-emerald-300 bg-emerald-500/10'
-                    }`}
-                  >
-                    {source === 'relay' ? 'via relay' : 'direct'}
-                  </span>
+                {source === 'snapshot' ? (
+                  <SnapshotBadge source={source} info={snapshot} />
+                ) : (
+                  source && (
+                    <span
+                      title={
+                        source === 'relay'
+                          ? 'Served by the Supabase relay because the app server cannot reach the sports API from this network'
+                          : `Fetched by the app server${updatedAt ? ` at ${new Date(updatedAt).toLocaleTimeString()}` : ''}`
+                      }
+                      className={`px-2 py-0.5 rounded border ${
+                        source === 'relay'
+                          ? 'border-purple-500/40 text-purple-300 bg-purple-500/10'
+                          : 'border-emerald-500/40 text-emerald-300 bg-emerald-500/10'
+                      }`}
+                    >
+                      {source === 'relay' ? 'via relay' : 'direct'}
+                    </span>
+                  )
                 )}
               </div>
             </div>

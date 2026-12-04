@@ -6,6 +6,7 @@ import LineupsPanel from "@/components/LineupsPanel";
 import MatchStatsPanel from "@/components/MatchStatsPanel";
 import BoxScorePanel from "@/components/BoxScorePanel";
 import MomentumPanel from "@/components/MomentumPanel";
+import SnapshotBadge from "@/components/SnapshotBadge";
 import { useMatchEvents } from "@/hooks/useMatchEvents";
 import { useLineups } from "@/hooks/useLineups";
 import { useBoxScore, useMatchStatistics } from "@/hooks/useMatchStats";
@@ -97,6 +98,7 @@ export default function MatchDetail() {
     loading,
     error,
     source,
+    snapshot,
     newEvents,
     updatedAt,
     refetch,
@@ -336,9 +338,10 @@ export default function MatchDetail() {
               )}
             </div>
 
-            <div className="text-[11px] text-gray-500 text-center">
-              {source ? `data via ${source}` : ""}
-              {updatedAt ? ` · ${new Date(updatedAt).toLocaleTimeString()}` : ""}
+            <div className="text-[11px] text-gray-500 text-center flex items-center justify-center gap-2 flex-wrap">
+              {source && source !== "snapshot" ? `data via ${source}` : ""}
+              <SnapshotBadge source={source} info={snapshot} />
+              {updatedAt ? <span>· {new Date(updatedAt).toLocaleTimeString()}</span> : ""}
             </div>
           </motion.div>
         </div>

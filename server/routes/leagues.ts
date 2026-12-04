@@ -320,7 +320,8 @@ export const getLeagueStandingsHandler: RequestHandler = async (req, res) => {
 
   // Fallback 1: relay (same shape, already normalised by the relay function).
   const relay = await fetchViaRelay<StandingsResponse>("standings", { leagueId, season });
-  if (relay?.data?.groups?.length) {
+  // A live relay answer wins even with an empty table; snapshots are last resort.
+  if (relay?.data && Array.isArray(relay.data.groups)) {
     const payload = { ...relay.data, via: "relay" };
     standingsCache.set(cacheKey, payload);
     return res.json(payload);
