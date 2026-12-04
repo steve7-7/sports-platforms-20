@@ -1,0 +1,255 @@
+{
+  "payload": {
+    "matches": [
+      {
+        "id": "2",
+        "homeTeam": "Panathinaikos",
+        "awayTeam": "Fenerbahce",
+        "homeTeamId": "611",
+        "awayTeamId": "612",
+        "homeTeamLogo": "https://cdn.highlightly.net/teams/611.png",
+        "awayTeamLogo": "https://cdn.highlightly.net/teams/612.png",
+        "homeScore": 61,
+        "awayScore": 58,
+        "state": "Third quarter",
+        "status": "live",
+        "overtime": false,
+        "periods": [
+          {
+            "label": "Q1",
+            "home": 18,
+            "away": 16
+          },
+          {
+            "label": "Q2",
+            "home": 20,
+            "away": 21
+          },
+          {
+            "label": "Q3",
+            "home": 23,
+            "away": 21
+          }
+        ],
+        "clock": 312,
+        "league": "Euroleague",
+        "leagueId": "9001",
+        "season": 2025,
+        "country": "Spain",
+        "countryCode": "ES",
+        "stage": "Regular season",
+        "week": "Round 12",
+        "kickoff": "2026-12-05T18:00:00+00:00",
+        "date": "Dec 5",
+        "time": "18:00"
+      },
+      {
+        "id": "3",
+        "homeTeam": "Boston Celtics",
+        "awayTeam": "Denver Nuggets",
+        "homeTeamId": "301",
+        "awayTeamId": "302",
+        "homeTeamLogo": "https://cdn.highlightly.net/teams/301.png",
+        "awayTeamLogo": "https://cdn.highlightly.net/teams/302.png",
+        "homeScore": 0,
+        "awayScore": 0,
+        "state": "Not started",
+        "status": "upcoming",
+        "overtime": false,
+        "periods": [],
+        "league": "NBA",
+        "leagueId": "7042",
+        "season": 2025,
+        "country": "United States",
+        "countryCode": "US",
+        "stage": "Regular season",
+        "week": "Round 12",
+        "kickoff": "2026-12-05T21:00:00+00:00",
+        "date": "Dec 5",
+        "time": "21:00"
+      },
+      {
+        "id": "5",
+        "homeTeam": "LA Lakers",
+        "awayTeam": "Golden State Warriors",
+        "homeTeamId": "303",
+        "awayTeamId": "304",
+        "homeTeamLogo": "https://cdn.highlightly.net/teams/303.png",
+        "awayTeamLogo": "https://cdn.highlightly.net/teams/304.png",
+        "homeScore": 0,
+        "awayScore": 0,
+        "state": "Postponed",
+        "status": "postponed",
+        "overtime": false,
+        "periods": [],
+        "league": "NBA",
+        "leagueId": "7042",
+        "season": 2025,
+        "country": "United States",
+        "countryCode": "US",
+        "stage": "Regular season",
+        "week": "Round 12",
+        "kickoff": "2026-12-05T12:00:00+00:00",
+        "date": "Dec 5",
+        "time": "12:00"
+      },
+      {
+        "id": "6",
+        "homeTeam": "Olympiacos",
+        "awayTeam": "Anadolu Efes",
+        "homeTeamId": "613",
+        "awayTeamId": "614",
+        "homeTeamLogo": "https://cdn.highlightly.net/teams/613.png",
+        "awayTeamLogo": "https://cdn.highlightly.net/teams/614.png",
+        "homeScore": 95,
+        "awayScore": 91,
+        "state": "Finished after OT",
+        "status": "finished",
+        "overtime": true,
+        "periods": [
+          {
+            "label": "Q1",
+            "home": 24,
+            "away": 22
+          },
+          {
+            "label": "Q2",
+            "home": 21,
+            "away": 23
+          },
+          {
+            "label": "Q3",
+            "home": 20,
+            "away": 19
+          },
+          {
+            "label": "Q4",
+            "home": 19,
+            "away": 20
+          },
+          {
+            "label": "OT",
+            "home": 11,
+            "away": 7
+          }
+        ],
+        "clock": 0,
+        "league": "Euroleague",
+        "leagueId": "9001",
+        "season": 2025,
+        "country": "Spain",
+        "countryCode": "ES",
+        "stage": "Regular season",
+        "week": "Round 12",
+        "kickoff": "2026-12-05T10:00:00+00:00",
+        "date": "Dec 5",
+        "time": "10:00"
+      },
+      {
+        "id": "4",
+        "homeTeam": "Baskonia",
+        "awayTeam": "Valencia Basket",
+        "homeTeamId": "503",
+        "awayTeamId": "504",
+        "homeTeamLogo": "https://cdn.highlightly.net/teams/503.png",
+        "awayTeamLogo": "https://cdn.highlightly.net/teams/504.png",
+        "homeScore": 101,
+        "awayScore": 98,
+        "state": "Finished after over time",
+        "status": "finished",
+        "overtime": true,
+        "periods": [
+          {
+            "label": "Q1",
+            "home": 20,
+            "away": 22
+          },
+          {
+            "label": "Q2",
+            "home": 24,
+            "away": 20
+          },
+          {
+            "label": "Q3",
+            "home": 19,
+            "away": 21
+          },
+          {
+            "label": "Q4",
+            "home": 25,
+            "away": 25
+          },
+          {
+            "label": "OT",
+            "home": 13,
+            "away": 10
+          }
+        ],
+        "clock": 0,
+        "league": "Liga ACB",
+        "leagueId": "8090",
+        "season": 2025,
+        "country": "Spain",
+        "countryCode": "ES",
+        "stage": "Regular season",
+        "week": "Round 12",
+        "kickoff": "2026-12-05T16:00:00+00:00",
+        "date": "Dec 5",
+        "time": "16:00"
+      },
+      {
+        "id": "1",
+        "homeTeam": "Real Madrid",
+        "awayTeam": "Barcelona",
+        "homeTeamId": "501",
+        "awayTeamId": "502",
+        "homeTeamLogo": "https://cdn.highlightly.net/teams/501.png",
+        "awayTeamLogo": "https://cdn.highlightly.net/teams/502.png",
+        "homeScore": 89,
+        "awayScore": 84,
+        "state": "Finished",
+        "status": "finished",
+        "overtime": false,
+        "periods": [
+          {
+            "label": "Q1",
+            "home": 22,
+            "away": 20
+          },
+          {
+            "label": "Q2",
+            "home": 21,
+            "away": 19
+          },
+          {
+            "label": "Q3",
+            "home": 24,
+            "away": 21
+          },
+          {
+            "label": "Q4",
+            "home": 22,
+            "away": 24
+          }
+        ],
+        "clock": 0,
+        "league": "Liga ACB",
+        "leagueId": "8090",
+        "season": 2025,
+        "country": "Spain",
+        "countryCode": "ES",
+        "stage": "Regular season",
+        "week": "Round 12",
+        "kickoff": "2026-12-05T19:30:00+00:00",
+        "date": "Dec 5",
+        "time": "19:30"
+      }
+    ],
+    "count": 6,
+    "liveCount": 1,
+    "date": "2026-12-05",
+    "timezone": "UTC",
+    "updatedAt": "2026-12-04T00:47:54.823Z",
+    "via": "snapshot"
+  }
+}

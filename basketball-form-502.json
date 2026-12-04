@@ -1,0 +1,47 @@
+{
+  "payload": {
+    "teamId": "502",
+    "teamName": "Barcelona",
+    "games": [
+      {
+        "match": {
+          "id": "4",
+          "homeTeam": "Real Madrid",
+          "awayTeam": "Barcelona",
+          "homeTeamId": "501",
+          "awayTeamId": "502",
+          "homeScore": 89,
+          "awayScore": 84,
+          "state": "Finished",
+          "status": "finished",
+          "overtime": false,
+          "periods": [],
+          "league": "Liga ACB",
+          "leagueId": "8090",
+          "season": 2025,
+          "country": "Australia",
+          "countryCode": "AU",
+          "stage": "Final",
+          "week": "1",
+          "kickoff": "2026-11-22T19:00:00.000Z",
+          "date": "Nov 22",
+          "time": "19:00"
+        },
+        "home": false,
+        "teamScore": 84,
+        "opponentScore": 89,
+        "opponent": "Real Madrid",
+        "result": "L"
+      }
+    ],
+    "form": [
+      "L"
+    ],
+    "record": {
+      "wins": 0,
+      "losses": 1
+    },
+    "updatedAt": "2026-12-04T01:13:16.548Z",
+    "via": "snapshot"
+  }
+}

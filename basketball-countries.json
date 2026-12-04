@@ -1,0 +1,36 @@
+{
+  "payload": {
+    "countries": [
+      {
+        "code": "AU",
+        "name": "Australia"
+      },
+      {
+        "code": "DE",
+        "name": "Germany",
+        "logo": "https://cdn.highlightly.net/countries/de.png"
+      },
+      {
+        "code": "GR",
+        "name": "Greece",
+        "logo": "https://cdn.highlightly.net/countries/gr.png"
+      },
+      {
+        "code": "ES",
+        "name": "Spain",
+        "logo": "https://cdn.highlightly.net/countries/es.png"
+      },
+      {
+        "code": "TR",
+        "name": "Turkey",
+        "logo": "https://cdn.highlightly.net/countries/tr.png"
+      },
+      {
+        "code": "US",
+        "name": "United States",
+        "logo": "https://cdn.highlightly.net/countries/us.png"
+      }
+    ],
+    "via": "snapshot"
+  }
+}

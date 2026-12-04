@@ -1,0 +1,126 @@
+{
+  "payload": {
+    "match": {
+      "id": "489389",
+      "homeTeam": "Real Madrid",
+      "awayTeam": "Barcelona",
+      "homeTeamId": "501",
+      "awayTeamId": "502",
+      "homeTeamLogo": "https://cdn.highlightly.net/teams/501.png",
+      "awayTeamLogo": "https://cdn.highlightly.net/teams/502.png",
+      "homeScore": 89,
+      "awayScore": 84,
+      "state": "Finished",
+      "status": "finished",
+      "overtime": false,
+      "periods": [
+        {
+          "label": "Q1",
+          "home": 22,
+          "away": 20
+        },
+        {
+          "label": "Q2",
+          "home": 21,
+          "away": 19
+        },
+        {
+          "label": "Q3",
+          "home": 24,
+          "away": 21
+        },
+        {
+          "label": "Q4",
+          "home": 22,
+          "away": 24
+        }
+      ],
+      "clock": 0,
+      "league": "Liga ACB",
+      "leagueId": "8090",
+      "season": 2025,
+      "country": "Australia",
+      "countryCode": "AU",
+      "stage": "Final",
+      "week": "1",
+      "kickoff": "2023-10-01T03:00:00.000Z",
+      "date": "Oct 1",
+      "time": "03:00"
+    },
+    "extras": {
+      "venue": {
+        "name": "WiZink Center",
+        "city": "Madrid",
+        "country": "Spain",
+        "capacity": 15000
+      },
+      "forecast": {
+        "status": "clear",
+        "temperature": "18.4°C"
+      },
+      "predictions": [
+        {
+          "kind": "prematch",
+          "type": "prematch",
+          "modelType": "two-way",
+          "generatedAt": "2026-11-30T10:00:00Z",
+          "description": "Real Madrid are favourites at home.",
+          "home": "62.40%",
+          "away": "37.60%"
+        }
+      ],
+      "news": [
+        {
+          "title": "Clasico recap",
+          "url": "https://example.com/a",
+          "image": "https://cdn.highlightly.net/news/a.jpg",
+          "publishedAt": "2026-12-01T09:00:00Z"
+        }
+      ]
+    },
+    "statistics": [
+      {
+        "team": {
+          "id": "501",
+          "name": "Real Madrid"
+        },
+        "stats": [
+          {
+            "label": "Field Goals",
+            "value": 33
+          },
+          {
+            "label": "Rebounds",
+            "value": 41
+          },
+          {
+            "label": "Assists",
+            "value": 19
+          }
+        ]
+      },
+      {
+        "team": {
+          "id": "502",
+          "name": "Barcelona"
+        },
+        "stats": [
+          {
+            "label": "Field Goals",
+            "value": 30
+          },
+          {
+            "label": "Rebounds",
+            "value": 35
+          },
+          {
+            "label": "Assists",
+            "value": 22
+          }
+        ]
+      }
+    ],
+    "updatedAt": "2026-12-04T01:13:16.545Z",
+    "via": "snapshot"
+  }
+}
