@@ -40,19 +40,57 @@ jobs:
       - run: npm run typecheck
 
       # Only VITE_* values reach the bundle. They are public by design (the
-      # Supabase anon key is publishable), and most already live in the tracked
-      # .env. Anything added as a repository secret wins, which is how the
-      # sports provider key gets into the static build without living in git.
+      # Supabase anon key is publishable), and the working values already live
+      # in the tracked .env that Vite loads on its own.
+      #
+      # A secret must only OVERRIDE .env when it is actually set. Vite gives a
+      # real environment variable priority over .env, so passing an unset
+      # secret straight through sets it to an empty string and silently strips
+      # the Supabase config out of the build — which shipped once and left
+      # produiction with "relay: not set" and every feed returning 404.
       - name: Build client
         env:
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-          VITE_SUPABASE_RELAY: ${{ secrets.VITE_SUPABASE_RELAY }}
-          VITE_SNAPSHOT_BASE: ${{ secrets.VITE_SNAPSHOT_BASE }}
-          VITE_SNAPSHOT_REPO: ${{ secrets.VITE_SNAPSHOT_REPO }}
-          VITE_SNAPSHOT_BRANCH: ${{ secrets.VITE_SNAPSHOT_BRANCH }}
+          SECRET_VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          SECRET_VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          SECRET_VITE_SUPABASE_RELAY: ${{ secrets.VITE_SUPABASE_RELAY }}
+          SECRET_VITE_SNAPSHOT_BASE: ${{ secrets.VITE_SNAPSHOT_BASE }}
+          SECRET_VITE_SNAPSHOT_REPO: ${{ secrets.VITE_SNAPSHOT_REPO }}
+          SECRET_VITE_SNAPSHOT_BRANCH: ${{ secrets.VITE_SNAPSHOT_BRANCH }}
           SPORTS_API_KEY: ${{ secrets.SPORTS_API_KEY }}
-        run: npm run build:client
+        run: |
+          # Promote a secret to a real VITE_* variable only when non-empty.
+          promote() {
+            local name="$1"
+            local value="${!name:-}"
+            if [ -n "$value" ]; then
+              local target="${name#SECRET_}"
+              echo "using secret override for ${target}"
+              echo "${target}=${value}" >> "$GITHUB_ENV"
+            fi
+          }
+          promote SECRET_VITE_SUPABASE_URL
+          promote SECRET_VITE_SUPABASE_ANON_KEY
+          promote SECRET_VITE_SUPABASE_RELAY
+          promote SECRET_VITE_SNAPSHOT_BASE
+          promote SECRET_VITE_SNAPSHOT_REPO
+          promote SECRET_VITE_SNAPSHOT_BRANCH
+          npm run build:client
+
+      # Fail loudly rather than publishing a site whose live feeds cannot work.
+      # The Supabase URL and anon key are compile-time constants in the bundle;
+      # if they are missing the app loads but every request 404s.
+      - name: Verify the bundle has its configuration
+        run: |
+          missing=0
+          for needle in "supabase.co" "sb_publishable"; do
+            if grep -rq "$needle" dist/spa/assets/*.js; then
+              echo "ok: bundle contains $needle"
+            else
+              echo "::error::bundle is missing $needle — check VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY and the tracked .env"
+              missing=1
+            fi
+          done
+          exit $missing
 
       # Pages needs the custom domain inside the artifact. Vite only copies
       # `public/`, and the CNAME sits at the repo root, so copy it across
