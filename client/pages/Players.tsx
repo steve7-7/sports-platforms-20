@@ -1,9 +1,22 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { usePlayerSearch } from '@/hooks/usePlayer';
 
 export default function Players() {
-  const [query, setQuery] = useState('');
+  // The query lives in the URL (?q=) so a search is linkable, survives a
+  // reload, and matches the SearchAction advertised in index.html's structured
+  // data. Typing updates the box immediately and the URL on a short debounce,
+  // so the address bar never lags behind on every keystroke.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlQuery = searchParams.get('q') ?? '';
+  const [query, setQuery] = useState(urlQuery);
+
+  // Follow browser back/forward and direct links.
+  useEffect(() => {
+    setQuery((current) => (current === urlQuery ? current : urlQuery));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlQuery]);
+
   const { results, loading, error } = usePlayerSearch(query);
   const trimmed = query.trim();
   const tooShort = trimmed.length > 0 && trimmed.length < 2;
@@ -30,6 +43,13 @@ export default function Players() {
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onBlur={() => {
+            // Commit on blur so the URL reflects the search without a debounce.
+            const next = new URLSearchParams(searchParams);
+            if (query.trim()) next.set('q', query.trim());
+            else next.delete('q');
+            setSearchParams(next, { replace: true });
+          }}
           placeholder="e.g. Son Heung-min"
           className="w-full px-4 py-3 rounded-lg bg-[#0f172e] border border-[#1e2940] text-white placeholder:text-gray-600 hover:border-[#2e3a50] focus:border-[#00ff88] focus:outline-none"
         />

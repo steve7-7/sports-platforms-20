@@ -1,15 +1,15 @@
 /**
  * Browser-side data access with automatic relay fallback.
  *
- * 1. Try the app's own API (`/api/...`). On Vercel/Netlify/a normal host the
- *    server has internet access and this returns fresh provider data.
+ * 1. Try the app's own API (`/api/...`). Only the local dev server serves it;
+ *    on the deployed static site the call fails fast and step 2 takes over.
  * 2. If the server cannot reach the provider (e.g. a sandbox whose egress
  *    firewall blocks sports.highlightly.net), call the Supabase Edge Function
  *    relay directly. The relay runs on Supabase's network, so live events stay
  *    reachable from anywhere, including locked-down preview environments.
  *
- * Relay config (set in .env / Vercel / Netlify, all VITE_ so the browser can
- * read them — only the public anon key is used):
+ * Relay config (set in .env, all VITE_ so the browser can read them — only the
+ * public anon key is used):
  *   VITE_SUPABASE_URL=https://<ref>.supabase.co
  *   VITE_SUPABASE_ANON_KEY=<publishable anon key>
  *   VITE_SUPABASE_RELAY=sports-relay          (optional, defaults to sports-relay)

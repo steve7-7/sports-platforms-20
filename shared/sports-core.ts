@@ -1,8 +1,8 @@
 /**
  * Provider-agnostic sports data core, shared by every compute environment:
- * the Vite/Express dev server (Node), Vercel/Netlify functions, and the
- * Supabase Edge Function relay (Deno). Keep this file dependency-free and
- * limited to standard JS + fetch so it runs unchanged everywhere.
+ * the Vite/Express dev server (Node), the browser bundle, and the Supabase
+ * Edge Function relay (Deno). Keep this file dependency-free and limited to
+ * standard JS + fetch so it runs unchanged everywhere.
  */
 
 /** Base URL for the Highlightly All Sports API (football lives under /football). */

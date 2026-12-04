@@ -12,7 +12,7 @@ export interface DemoResponse {
 }
 
 // Domain types and pure helpers live in shared/sports-core.ts so the same code
-// runs on Node (Express), Vercel/Netlify functions and the Supabase relay.
+// runs on the dev server (Node), in the browser, and in the Supabase relay.
 export type {
   LiveMatch,
   LiveMatchesResponse,

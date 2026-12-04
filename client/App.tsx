@@ -31,6 +31,10 @@ const App = () => (
           <Route path="/match/:matchId" element={<MatchDetail />} />
           <Route path="/standings" element={<Standings />} />
           <Route path="/players" element={<Players />} />
+          {/* Search lives at /search?q= so the SearchAction declared in
+              index.html's structured data points at a real page. Both paths
+              render the same component and read the same query parameter. */}
+          <Route path="/search" element={<Players />} />
           <Route path="/player/:playerId" element={<Player />} />
           <Route path="/basketball" element={<Basketball />} />
           <Route path="/basketball/match/:matchId" element={<BasketballMatchDetail />} />
