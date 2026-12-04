@@ -10,6 +10,11 @@ import type {
   BasketballTeamResponse,
 } from '@shared/sports-core';
 import {
+  demoteStaleBasketball,
+  snapshotIsStale,
+  watchLocalDay,
+} from '@/lib/live-freshness';
+import {
   SportsApiError,
   fetchBasketballCountries,
   fetchBasketballForm,
@@ -81,8 +86,11 @@ export function useBasketballMatches(
       try {
         const payload = await fetchBasketballMatches({ date, leagueId, leagueName, season });
         if (cancelled) return;
-        setMatches(payload.matches);
-        setLiveCount(payload.liveCount);
+        // A snapshot replayed hours later still carries whatever was "live" at
+        // capture time, so drop the live clock rather than drawing a frozen game.
+        const fresh = demoteStaleBasketball(payload.matches, snapshotIsStale(snapshotInfo(payload)));
+        setMatches(fresh);
+        setLiveCount(fresh.filter((m) => m.status === 'live').length);
         setTimezone(payload.timezone ?? null);
         setUpdatedAt(payload.updatedAt ?? null);
         setSource(payload.source_);

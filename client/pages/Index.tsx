@@ -100,6 +100,7 @@ export default function Index() {
               <a href="#" className="hover:text-[#00ff88] transition">News</a>
               <a href="#" className="hover:text-[#00ff88] transition">Teams</a>
               <Link to="/basketball" className="hover:text-[#00ff88] transition">Basketball</Link>
+              <Link to="/nfl" className="hover:text-[#00ff88] transition">NFL</Link>
               <Link to="/players" className="hover:text-[#00ff88] transition">Players</Link>
               <Link to="/movies" className="hover:text-[#00ff88] transition">Movies</Link>
             </nav>
@@ -132,6 +133,13 @@ export default function Index() {
               className="flex items-center gap-2 px-3 py-2 bg-[#141d2f] rounded hover:bg-[#1e2940] transition whitespace-nowrap"
             >
               🏀 Basketball
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/nfl')}
+              className="flex items-center gap-2 px-3 py-2 bg-[#141d2f] rounded hover:bg-[#1e2940] transition whitespace-nowrap"
+            >
+              🏈 NFL
             </button>
             <button className="flex items-center gap-2 px-3 py-2 bg-[#141d2f] rounded hover:bg-[#1e2940] transition whitespace-nowrap">
               🎾 Tennis

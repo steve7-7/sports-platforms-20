@@ -18,6 +18,10 @@ import {
   getBasketballTeamFormHandler,
   getBasketballTeamStatisticsHandler,
 } from "./routes/basketball";
+import {
+  getAmericanFootballMatchesHandler,
+  getAmericanFootballStandingsHandler,
+} from "./routes/american-football";
 import { getCountriesHandler, getCountryLeaguesHandler } from "./routes/countries";
 import { getLeaguesHandler, getLeagueDetailHandler, getLeagueStandingsHandler, getLeagueTeamsHandler } from "./routes/leagues";
 
@@ -57,6 +61,10 @@ export function createServer() {
   app.get("/api/basketball/teams/:teamId/form", getBasketballTeamFormHandler);
   app.get("/api/basketball/teams/:teamId/statistics", getBasketballTeamStatisticsHandler);
   app.get("/api/basketball/head-to-head", getBasketballHeadToHeadHandler);
+
+  // American football (NFL / NCAA FBS) — its own namespace again.
+  app.get("/api/american-football/matches", getAmericanFootballMatchesHandler);
+  app.get("/api/american-football/standings", getAmericanFootballStandingsHandler);
   app.get("/api/matches/:matchId/statistics", getMatchStatisticsHandler);
   app.get("/api/matches/:matchId/box-score", getMatchBoxScoreHandler);
   app.get("/api/live-matches/health", getLiveMatchesHealthHandler);

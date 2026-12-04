@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { LiveMatch } from '@shared/sports-core';
 import { fetchLiveMatches, snapshotInfo, type DataSource, type SnapshotInfo } from '@/lib/sports-api';
+import { demoteStaleFootball, snapshotIsStale } from '@/lib/live-freshness';
 
 export type Match = LiveMatch;
 
@@ -30,8 +31,10 @@ export function useLiveMatches(options: UseLiveMatchesOptions | number = {}) {
     try {
       if (isInitial) setLoading(true);
       const payload = await fetchLiveMatches({ timezone, includeUpcoming });
-      setMatches(payload.matches);
-      setLiveCount(payload.liveCount ?? 0);
+      // A snapshot captured mid-match must not keep drawing a live clock.
+      const fresh = demoteStaleFootball(payload.matches, snapshotIsStale(snapshotInfo(payload)));
+      setMatches(fresh);
+      setLiveCount(fresh.filter((m) => m.status === 'live').length);
       setSource(payload.source_);
       setSnapshot(snapshotInfo(payload) ?? null);
       setUpdatedAt(payload.updatedAt);

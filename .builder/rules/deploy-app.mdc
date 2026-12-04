@@ -1,23 +1,35 @@
 ---
 name: deploy-app
-description: How to deploy the app to production using Netlify or Vercel to make the site live
+description: How this app reaches production — GitHub Actions deploys to GitHub Pages; no Netlify or Vercel project is involved
 ---
 
-Deploying the app to production is powered by either Netlify or Vercel through MCP (Model Context Protocol) integrations:
+Production deployment is handled entirely by GitHub. Pushing to `main` triggers
+`.github/workflows/deploy-pages.yml`, which runs `npm ci`, typechecks, builds the
+client with Vite, and publishes `dist/spa` to GitHub Pages.
 
-**For Netlify:**
+**Do not deploy this app through Netlify or Vercel.**
 
-- If the Netlify tools are not available, tell the user to [Connect Netlify MCP](#open-mcp-popover).
-- **Before deploying**, sync the project's environment variables (from `<environment_variables>`) to the Netlify site using the Netlify MCP env var tools. Any env vars the app depends on locally must also be set on Netlify so they are available during the build and at runtime. This applies to all integrations — Supabase, Neon, Stripe, or any other service that provides env vars. For secret variables (shown with an empty value and a `# secret` comment), pass `REPLACE_ENV.KEY_NAME` as the value to the MCP tool so the runtime can resolve the real secret. Never pass the literal empty value for secrets. Skip platform-specific variables like `NETLIFY_*`, `NODE_ENV`, or variables that are only relevant to the local dev environment.
-- Once env vars are synced, use the appropriate Netlify MCP tools to deploy the app.
-- Note: Netlify builds the source code on their servers, so while it's good to check if `npm run build` works locally, it's not required.
-- Do not ask user to run any command in the terminal, use the Bash tool when needed.
+- The project has no `netlify.toml`, no `netlify/functions`, and no Vercel
+  config. There is nothing for those platforms to build.
+- GitHub Pages is static, so the Express server in `server/` is dev-only and is
+  deliberately not deployed. The browser reaches every feed through the Supabase
+  edge functions or the snapshot mirror — never through `/api/*`.
+- DNS lives wherever it already lives. The site's subdomain points at GitHub
+  Pages with a CNAME; do not move DNS as part of a deploy.
 
-**For Vercel:**
+**Environment variables** reach the static build through the tracked `.env`
+file, which Vite loads automatically. Repository secrets may override a value,
+but only when the secret is actually set — the workflow promotes a secret to a
+real `VITE_*` variable only when it is non-empty, because an unset secret
+resolves to an empty string and would silently strip the Supabase config out of
+the bundle. The workflow also greps the built bundle for the Supabase host and
+publishable key and fails the deploy if either is missing.
 
-- If the Vercel tools are not available, tell the user to [Connect Vercel MCP](#open-mcp-popover).
-- **Before deploying**, sync the project's environment variables (from `<environment_variables>`) to the Vercel project using the Vercel MCP env var tools. Any env vars the app depends on locally must also be set on Vercel so they are available during the build and at runtime. This applies to all integrations — Supabase, Neon, Stripe, or any other service that provides env vars. For secret variables (shown with an empty value and a `# secret` comment), pass `REPLACE_ENV.KEY_NAME` as the value to the MCP tool so the runtime can resolve the real secret. Never pass the literal empty value for secrets. Skip platform-specific variables like `VERCEL_*`, `NODE_ENV`, or variables that are only relevant to the local dev environment.
-- Once env vars are synced, use the appropriate Vercel MCP tools to deploy the app.
-- Do not ask user to run any command in the terminal, use the Bash tool when needed.
+**To release:** merge or push to `main` and let the workflow run. To deploy by
+hand, run the `Deploy to GitHub Pages` workflow from the Actions tab.
 
-You can also suggest sharing the [Open Preview](#open-preview), but explain that it won't be a production-ready link.
+**Prerequisite, if Pages is not deploying builds:** the repository's Pages
+source must be set to **GitHub Actions** (Settings → Pages → Source). If it is
+left on "Deploy from a branch", the legacy builder publishes the repository
+source instead of the built bundle and the site serves `index.html` with an
+uncompiled `/client/App.tsx` script tag.

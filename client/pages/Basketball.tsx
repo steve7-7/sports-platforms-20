@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { BasketballMatch, BasketballResult, BasketballStandingsRow } from '@shared/sports-core';
 import {
@@ -8,12 +8,12 @@ import {
   useBasketballStandings,
 } from '@/hooks/useBasketball';
 import SnapshotBadge from '@/components/SnapshotBadge';
+import { localIsoDate, watchLocalDay } from '@/lib/live-freshness';
+import { BASKETBALL_LEAGUES } from '@shared/basketball-leagues';
 
 /* ------------------------------ helpers ------------------------------ */
 
-function isoDate(d: Date): string {
-  return d.toLocaleDateString('en-CA');
-}
+const isoDate = localIsoDate;
 
 function shiftDays(iso: string, delta: number): string {
   const d = new Date(`${iso}T12:00:00`);
@@ -245,8 +245,19 @@ const selectClass =
   'bg-[#0f172e] border border-[#1e2940] rounded-lg px-3 py-2 text-sm text-gray-200 hover:border-[#2e3a50] focus:border-[#00ff88] focus:outline-none max-w-[16rem]';
 
 export default function Basketball() {
-  const today = useMemo(() => isoDate(new Date()), []);
+  // A tab left open past midnight was pinned to the previous day; roll it over
+  // so "today" keeps meaning today and a finished game stops looking live.
+  const [today, setToday] = useState(() => isoDate(new Date()));
   const [date, setDate] = useState(today);
+
+  useEffect(() => {
+    return watchLocalDay((nextToday) => {
+      // Only follow the new day if the viewer was on the old "today"; someone
+      // browsing a past date should keep looking at it.
+      setDate((current) => (current === today ? nextToday : current));
+      setToday(nextToday);
+    });
+  }, [today]);
   const [country, setCountry] = useState('');
   const [leagueId, setLeagueId] = useState('');
   const [season, setSeason] = useState<number | null>(null);
@@ -297,7 +308,8 @@ export default function Basketball() {
             <div>
               <h1 className="text-4xl font-black">Basketball</h1>
               <p className="text-gray-400 text-sm mt-1">
-                Scoreboards with quarter breakdowns, plus league tables ranked by win percentage
+                Live basketball scores with quarter breakdowns, plus league tables ranked by
+                win percentage — NBA, EuroLeague, Liga ACB and leagues worldwide
               </p>
             </div>
             {liveCount > 0 && (
@@ -509,6 +521,50 @@ export default function Basketball() {
           </>
         )}
       </main>
+
+      {/*
+        Every league the page covers, stated in visible text.
+        The head tags and structured data list these too; repeating them here
+        means the words a crawler reads are words a visitor can actually see.
+        Leagues the provider returns are clickable, because those we can
+        actually filter to.
+      */}
+      <footer className="max-w-5xl mx-auto px-4 pb-10">
+        <section className="border-t border-[#1e2940] pt-6">
+          <h2 className="text-sm font-semibold text-gray-200 mb-3">Basketball leagues covered</h2>
+          <ul className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3 text-[12px] text-gray-400">
+            {BASKETBALL_LEAGUES.map((l) => {
+              const live = leagues.find((x) => x.id === l.providerId);
+              return (
+                <li key={l.id}>
+                  {live ? (
+                    <button
+                      type="button"
+                      onClick={() => onLeagueChange(live.id)}
+                      className={`text-left transition hover:text-[#00ff88] ${
+                        leagueId === live.id ? 'text-[#00ff88]' : ''
+                      }`}
+                    >
+                      {l.name}
+                      <span className="text-gray-600"> · {l.country}</span>
+                    </button>
+                  ) : (
+                    <span>
+                      {l.name}
+                      <span className="text-gray-600"> · {l.country}</span>
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <p className="text-[10px] text-gray-600 mt-4">
+            Leagues shown in the picker above are live on this page right now; the rest are listed
+            for reference and will become filterable as the data provider's coverage expands.
+            Scores refresh about once a minute.
+          </p>
+        </section>
+      </footer>
     </div>
   );
 }

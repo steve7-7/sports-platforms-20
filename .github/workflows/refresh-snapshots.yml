@@ -1,0 +1,58 @@
+name: Refresh sports snapshots
+
+# Keeps the fallback mirror in the `sports-snapshots` branch current.
+#
+# The production site is a static SPA: the browser talks to the provider relay
+# directly. The mirror is the last leg when that relay fails, and it is only
+# worth having if it is recent. Previously nothing refreshed it on a schedule,
+# so a game captured mid-match kept saying "LIVE" for days and every dated file
+# served the same day's fixtures.
+#
+# Requires one repository secret: SPORTS_API_KEY (the Highlightly key). Without
+# it the job exits cleanly having done nothing, rather than failing every hour
+# and burying a real outage in noise.
+
+on:
+  schedule:
+    # Every 30 minutes. GitHub delays scheduled jobs under load; the app treats
+    # anything older than 3 hours as stale, which leaves ample headroom.
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: snapshots
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Fetch today's and adjacent days' scoreboards
+        env:
+          SPORTS_API_KEY: ${{ secrets.SPORTS_API_KEY }}
+          SPORTS_API_HOST: ${{ secrets.SPORTS_API_HOST }}
+        run: node scripts/refresh-snapshots.mjs
+
+      # Publish to a separate branch, never to the site branch: the mirror is
+      # data, and the Pages build should not re-run because a score changed.
+      - name: Publish to sports-snapshots
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: sports-snapshots
+          publish_dir: ./.snapshots
+          # The mirror holds many files (one per date, standings, catalogues);
+          # keep the ones this run did not touch instead of pruning them.
+          keep_files: true
+          user_name: 'snapshot-bot'
+          user_email: 'snapshot-bot@users.noreply.github.com'
+          commit_message: 'snapshot: scheduled refresh'
