@@ -12,3 +12,11 @@ force = true
 from = "/api/*"
 status = 200
 to = "/.netlify/functions/api/:splat"
+
+# Safe to keep even though the site is no longer hosted on Netlify: without a
+# SPA fallback every deep link 404s. The /api/* rule must stay first, because
+# Netlify evaluates these in order.
+[[redirects]]
+from = "/*"
+to = "/index.html"
+status = 200

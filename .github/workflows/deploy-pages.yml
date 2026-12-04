@@ -1,0 +1,92 @@
+name: Deploy to GitHub Pages
+
+# Everything is built and published by GitHub: no Netlify, no Vercel.
+#
+# The site is a static SPA. The Express server in `server/` is only used by
+# `npm run dev` and by the Netlify function, so it is deliberately not built or
+# deployed here: GitHub Pages cannot run Node. In production the browser talks
+# to the Supabase edge functions and the snapshot mirror directly.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Never let two deploys race for the same Pages slot.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # The lockfile is authoritative; fail loudly rather than drifting.
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      # Only VITE_* values reach the bundle. They are public by design (the
+      # Supabase anon key is publishable), and most already live in the tracked
+      # .env. Anything added as a repository secret wins, which is how the
+      # sports provider key gets into the static build without living in git.
+      - name: Build client
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_SUPABASE_RELAY: ${{ secrets.VITE_SUPABASE_RELAY }}
+          VITE_SNAPSHOT_BASE: ${{ secrets.VITE_SNAPSHOT_BASE }}
+          VITE_SNAPSHOT_REPO: ${{ secrets.VITE_SNAPSHOT_REPO }}
+          VITE_SNAPSHOT_BRANCH: ${{ secrets.VITE_SNAPSHOT_BRANCH }}
+          SPORTS_API_KEY: ${{ secrets.SPORTS_API_KEY }}
+        run: npm run build:client
+
+      # Pages needs the custom domain inside the artifact. Vite only copies
+      # `public/`, and the CNAME sits at the repo root, so copy it across
+      # explicitly or the custom domain is dropped on every deploy.
+      - name: Attach custom domain
+        run: |
+          if [ -f CNAME ]; then
+            cp CNAME dist/spa/CNAME
+            echo "custom domain: $(cat dist/spa/CNAME)"
+          else
+            echo "no CNAME file; publishing to the default github.io host"
+          fi
+
+      # Skip Jekyll: it is unnecessary for a built bundle and would otherwise
+      # ignore directories beginning with an underscore.
+      - run: touch dist/spa/.nojekyll
+
+      # GitHub Pages has no server-side rewrites, so a deep link such as
+      # /basketball/match/489389 has no file to serve. Serving the app shell as
+      # the 404 document lets the SPA router resolve it in the browser.
+      - name: Add SPA fallback
+        run: cp dist/spa/index.html dist/spa/404.html
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/spa
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
