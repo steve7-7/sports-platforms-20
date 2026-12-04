@@ -1040,11 +1040,39 @@ export function buildFormIndex(matches: LiveMatch[], limit = 5): Record<string, 
 }
 
 /**
- * Qualification zones, inferred from the table size. Provider data does not
- * label these, so this uses the common European convention: top 4 (or the top
- * 2 in small tables) qualify for continental competition, the last 3 go down.
+ * League shapes that the domestic zone rules describe. Anything else (cups,
+ * continental competitions, international tournaments) gets no zones: calling
+ * the bottom three of a 36-team Champions League table "relegation" is simply
+ * wrong, and there is nowhere to be relegated to.
  */
-export function zoneForRank(rank: number, totalRows: number): "champions" | "europa" | "conference" | "relegation" | null {
+export interface ZoneContext {
+  /** Provider league/competition name, e.g. "Premier League". */
+  leagueName?: string;
+  /** True when the table has more rows than a domestic league can have. */
+  oversized?: boolean;
+}
+
+const CUP_NAME_PATTERN =
+  /champions league|europa league|conference league|libertadores|sudamericana|copa|cup|coupe|pokal|trophy|super ?cup|supercopa|shield|world cup|euro(?:pean)? championship|copa america|afcon|gold cup|nations league|qualif/i;
+
+/**
+ * Qualification zones, inferred from the table. Provider data does not label
+ * these, so this uses the common European convention *for domestic leagues
+ * only*: top 4 qualify for the Champions League, 5th for the Europa League,
+ * 6th for the Conference League, and the last 3 are relegated.
+ *
+ * When the competition is a cup or a continental league, or the table is far
+ * larger than any domestic division, no zone is claimed rather than guessing.
+ */
+export function zoneForRank(
+  rank: number,
+  totalRows: number,
+  context: ZoneContext = {},
+): "champions" | "europa" | "conference" | "relegation" | null {
+  // Never label a zone we cannot stand behind.
+  if (context.oversized) return null;
+  if (context.leagueName && CUP_NAME_PATTERN.test(context.leagueName)) return null;
+
   if (totalRows < 4) return null;
   const fromBottom = totalRows - rank + 1;
   if (totalRows <= 6) {
@@ -1057,6 +1085,27 @@ export function zoneForRank(rank: number, totalRows: number): "champions" | "eur
   if (rank === 6) return "conference";
   if (fromBottom <= 3) return "relegation";
   return null;
+}
+
+/**
+ * A domestic division tops out around 24 teams (Argentina's Primera is 28).
+ * Above that the table is a continental league or a group phase, where
+ * domestic zone rules do not apply.
+ */
+export function isOversizedTable(totalRows: number): boolean {
+  return totalRows > 24;
+}
+
+/** Apply the zone rules to a whole table, using the competition's own name. */
+export function zonesForTable(
+  rows: StandingsRow[],
+  leagueName?: string,
+): StandingsRow[] {
+  const oversized = isOversizedTable(rows.length);
+  return rows.map((row) => ({
+    ...row,
+    zone: zoneForRank(row.rank, rows.length, { leagueName, oversized }),
+  }));
 }
 
 /* ------------------------------------------------------------------ */

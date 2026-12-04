@@ -502,6 +502,32 @@ function failurePayload(status: number, error: string) {
   return { error, hint: "The sports provider returned an error. Try again shortly.", code: "UPSTREAM_ERROR", upstreamStatus: status };
 }
 
+/**
+ * Qualification zones for domestic leagues only. The provider does not label
+ * these, so they are inferred — and withheld for cups and continental tables,
+ * where "relegation" has no meaning.
+ */
+const CUP_NAME_PATTERN =
+  /champions league|europa league|conference league|libertadores|sudamericana|copa|cup|coupe|pokal|trophy|super ?cup|supercopa|shield|world cup|euro(?:pean)? championship|copa america|afcon|gold cup|nations league|qualif/i;
+
+function zoneForRank(rank: number, totalRows: number, leagueName?: string): string | null {
+  if (leagueName && CUP_NAME_PATTERN.test(leagueName)) return null;
+  // Above ~24 rows this is a continental league or group phase, not a division.
+  if (totalRows > 24) return null;
+  if (totalRows < 4) return null;
+  const fromBottom = totalRows - rank + 1;
+  if (totalRows <= 6) {
+    if (rank === 1) return "champions";
+    if (rank >= totalRows) return "relegation";
+    return null;
+  }
+  if (rank <= 4) return "champions";
+  if (rank === 5) return "europa";
+  if (rank === 6) return "conference";
+  if (fromBottom <= 3) return "relegation";
+  return null;
+}
+
 async function serveRelay(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
   if (req.method !== "GET") return json({ error: "Method not allowed", code: "BAD_REQUEST" }, 405);
@@ -684,7 +710,10 @@ async function serveRelay(req: Request): Promise<Response> {
             ...(away ? { away } : {}),
           };
         });
-        return { name: group.name || "Table", rows };
+        // Zones are inferred from rank, and only for domestic divisions.
+        const leagueName = result.data?.league?.name;
+        const zoned = rows.map((row) => ({ ...row, zone: zoneForRank(row.rank, rows.length, leagueName) }));
+        return { name: group.name || "Table", rows: zoned };
       });
 
       return json({

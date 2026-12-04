@@ -17,6 +17,7 @@
 
 import {
   buildBoxScore,
+  zonesForTable,
   buildLiveMatchesResponse,
   buildMatchStatistics,
   type HighlightlyMatch,
@@ -306,13 +307,37 @@ export interface StandingsResult {
   source_: DataSource;
 }
 
-/** Standings require a server-side season lookup, so they have no relay fallback. */
+/**
+ * Apply qualification zones to a table, whatever layer produced it.
+ *
+ * Zones are inferred from rank and only make sense for domestic divisions, so
+ * this runs on the client as well as the server: the relay and snapshot paths
+ * predate the zone logic, and a table arriving from either would otherwise show
+ * no legend at all — or, worse, show "relegation" on a 36-team continental
+ * table. Running it here makes every path agree.
+ */
+function withZones<T extends StandingsResult>(payload: T): T {
+  const leagueName = payload?.league?.name;
+  return {
+    ...payload,
+    groups: (payload.groups || []).map((group) => ({
+      ...group,
+      rows: zonesForTable(group.rows || [], leagueName),
+    })),
+  };
+}
+
+/** Standings try the app server, then the relay, then a snapshot mirror. */
 export async function fetchStandings(leagueId: string, season: number | string): Promise<StandingsResult> {
   const serverError = 'Standings are only available when the app server can reach the sports API';
 
   const res = await fetchJson(`/api/leagues/${leagueId}/standings?season=${season}`, SERVER_TIMEOUT_MS);
-  if (res.ok && res.data?.groups) {
-    return { ...res.data, source_: 'server' };
+  // An empty table is still a valid answer from the server (the competition may
+  // not publish one for this season). Accepting it here and later rejecting it
+  // from the relay made the fallback order inconsistent; a genuinely empty table
+  // now means "no table", not "fall through".
+  if (res.ok && Array.isArray(res.data?.groups) && res.data.groups.length > 0) {
+    return withZones({ ...res.data, source_: 'server' });
   }
 
   // Relay: the same normalised table, served from Supabase's network.
@@ -320,7 +345,7 @@ export async function fetchStandings(leagueId: string, season: number | string):
   if (relay) {
     const relayRes = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
     if (relayRes.ok && relayRes.data?.groups?.length) {
-      return { ...relayRes.data, source_: 'relay' };
+      return withZones({ ...relayRes.data, source_: 'relay' });
     }
   }
 
@@ -332,7 +357,7 @@ export async function fetchStandings(leagueId: string, season: number | string):
     `standings-${leagueId}-${season}`,
   );
   if (snapshot?.groups?.length) {
-    return { ...snapshot, source_: 'snapshot' };
+    return withZones({ ...snapshot, source_: 'snapshot' });
   }
 
   throw new Error(res.data?.error || res.error || serverError);
