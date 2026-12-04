@@ -16,6 +16,8 @@
  */
 
 import {
+  buildAmericanFootballMatches,
+  buildAmericanFootballStandings,
   buildBoxScore,
   buildBasketballForm,
   buildBasketballHeadToHead,
@@ -49,6 +51,8 @@ import {
   type BasketballMatchDetailResponse,
   type BasketballMatchesResponse,
   type BasketballStandingsResponse,
+  type AmericanFootballMatchesResponse,
+  type AmericanFootballStandingsResponse,
   type BasketballTeamResponse,
   type MatchEvent,
   type MatchStatRow,
@@ -93,6 +97,22 @@ export function relayUrl(route: string, params: Record<string, string> = {}): st
 export function basketballRelayUrl(route: string, params: Record<string, string> = {}): string | null {
   const base = env.VITE_SUPABASE_URL?.replace(/\/+$/, '');
   const fn = env.VITE_SUPABASE_BASKETBALL_RELAY || 'sports-basketball';
+  if (!base) return null;
+  const search = new URLSearchParams(params);
+  search.set('route', route);
+  return `${base}/functions/v1/${fn}?${search.toString()}`;
+}
+
+/**
+ * American football has its own edge function too, for the same reason as
+ * basketball: a separate provider namespace with its own shapes.
+ */
+export function americanFootballRelayUrl(
+  route: string,
+  params: Record<string, string> = {},
+): string | null {
+  const base = env.VITE_SUPABASE_URL?.replace(/\/+$/, '');
+  const fn = env.VITE_SUPABASE_AF_RELAY || 'sports-american-football';
   if (!base) return null;
   const search = new URLSearchParams(params);
   search.set('route', route);
@@ -1519,4 +1539,123 @@ export async function fetchBasketballTeam(teamId: string, fromDate?: string): Pr
   }
 
   throw upstreamFailure(server.data, relayFailure, 'Team statistics are unavailable right now');
+}
+
+/* ------------------------------------------------------------------ */
+/* American football (NFL / NCAA FBS)                                  */
+/* ------------------------------------------------------------------ */
+
+export interface AmericanFootballMatchesResult extends AmericanFootballMatchesResponse {
+  source_: DataSource;
+}
+
+/**
+ * American football scoreboard for a date.
+ *
+ * Server first, then the American football relay, then a snapshot for that
+ * specific date. An empty day is normal (no games on a Tuesday in June), so an
+ * empty list is returned rather than thrown.
+ */
+export async function fetchAmericanFootballMatches(
+  params: { date?: string; leagueType?: string; season?: string; timezone?: string } = {},
+): Promise<AmericanFootballMatchesResult> {
+  const query = new URLSearchParams();
+  const timezone = params.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  if (params.date) query.set('date', params.date);
+  query.set('timezone', timezone);
+  if (params.leagueType) query.set('leagueType', params.leagueType);
+  if (params.season) query.set('season', params.season);
+
+  const server = await fetchJson(`/api/american-football/matches?${query}`, SERVER_TIMEOUT_MS);
+  if (server.ok && Array.isArray(server.data?.matches)) {
+    return { ...(server.data as AmericanFootballMatchesResponse), source_: 'server' };
+  }
+
+  const relayParams: Record<string, string> = { timezone };
+  if (params.date) relayParams.date = params.date;
+  if (params.leagueType) relayParams.leagueType = params.leagueType;
+  if (params.season) relayParams.season = params.season;
+
+  let relayFailure: any = null;
+  const relay = americanFootballRelayUrl('af-matches', relayParams);
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
+    if (res.ok && res.data) {
+      // The relay returns the raw provider rows; normalise in one place.
+      const built = buildAmericanFootballMatches(res.data, {
+        date: params.date,
+        timezone,
+        via: 'relay',
+      });
+      return { ...built, source_: 'relay' };
+    }
+  }
+
+  if (params.date) {
+    const snapshot = await readSnapshotFile(
+      env.VITE_SNAPSHOT_BASE,
+      env.VITE_SNAPSHOT_REPO,
+      env.VITE_SNAPSHOT_BRANCH,
+      `american-football-matches-${params.date}`,
+    );
+    if (snapshot?.matches?.length) {
+      return { ...(snapshot as AmericanFootballMatchesResponse), source_: 'snapshot' };
+    }
+  }
+
+  throw upstreamFailure(server.data, relayFailure, 'NFL scores are unavailable right now');
+}
+
+export interface AmericanFootballStandingsResult extends AmericanFootballStandingsResponse {
+  source_: DataSource;
+}
+
+/**
+ * Standings for one league type, e.g. NFL. The provider returns one block per
+ * conference; the builder groups them, so no client-side grouping is needed.
+ */
+export async function fetchAmericanFootballStandings(
+  params: { leagueType?: string; season?: string | number; limit?: number } = {},
+): Promise<AmericanFootballStandingsResult> {
+  const leagueType = params.leagueType || 'NFL';
+  const query = new URLSearchParams({ leagueType });
+  if (params.season != null) query.set('season', String(params.season));
+  if (params.limit) query.set('limit', String(params.limit));
+
+  const server = await fetchJson(`/api/american-football/standings?${query}`, SERVER_TIMEOUT_MS);
+  if (server.ok && Array.isArray(server.data?.groups)) {
+    return { ...(server.data as AmericanFootballStandingsResponse), source_: 'server' };
+  }
+
+  const relayParams: Record<string, string> = { leagueType };
+  if (params.season != null) relayParams.season = String(params.season);
+  if (params.limit) relayParams.limit = String(params.limit);
+
+  let relayFailure: any = null;
+  const relay = americanFootballRelayUrl('af-standings', relayParams);
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
+    if (res.ok && res.data) {
+      const built = buildAmericanFootballStandings(res.data, {
+        leagueType,
+        season: params.season != null ? Number(params.season) : undefined,
+        via: 'relay',
+      });
+      return { ...built, source_: 'relay' };
+    }
+  }
+
+  const snapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `american-football-standings-${leagueType}`,
+  );
+  if (snapshot?.groups?.length) {
+    return { ...(snapshot as AmericanFootballStandingsResponse), source_: 'snapshot' };
+  }
+
+  throw upstreamFailure(server.data, relayFailure, 'NFL standings are unavailable right now');
 }

@@ -3417,3 +3417,489 @@ export function buildBasketballTeam(
     via: options.via,
   };
 }
+
+
+/* ------------------------------------------------------------------ */
+/* American football (NFL / NCAA FBS)                                  */
+/* ------------------------------------------------------------------ */
+//
+// Third provider namespace, and its own shapes again: four quarters plus up
+// to two overtime periods, ties are legal in the NFL, and the clock counts
+// down inside a period rather than up through a half. Reusing the football
+// or basketball types would carry assumptions (points for a draw, running
+// clock) that are wrong here, so this mirrors the basketball section: map
+// the provider rows into one normalised shape, then build every derived view
+// from it.
+
+export type AmericanFootballResult = "W" | "L" | "T";
+
+/** One quarter or overtime period, in "home - away" form. */
+export interface AmericanFootballPeriod {
+  label: string;
+  home: number;
+  away: number;
+}
+
+export interface AmericanFootballTeam {
+  id?: string;
+  name: string;
+  /** Short code such as "CIN" or "KC". */
+  abbreviation?: string;
+  logo?: string;
+}
+
+export interface AmericanFootballMatch {
+  id: string;
+  homeTeam: string;
+  awayTeam: string;
+  homeTeamId?: string;
+  awayTeamId?: string;
+  homeTeamLogo?: string;
+  awayTeamLogo?: string;
+  homeAbbreviation?: string;
+  awayAbbreviation?: string;
+  homeScore: number;
+  awayScore: number;
+  /** Provider state, e.g. "In progress", "Finished". */
+  state: string;
+  /** Normalised: live | finished | upcoming | postponed | cancelled | unknown. */
+  status: "live" | "finished" | "upcoming" | "postponed" | "cancelled" | "unknown";
+  /** True when the game went to overtime. */
+  overtime: boolean;
+  periods: AmericanFootballPeriod[];
+  /** Period number currently being played, when live. */
+  period?: number;
+  /** Provider clock, in seconds remaining in the period. */
+  clock?: number;
+  /** "NFL" or a college conference — the leagueType filter upstream. */
+  leagueType?: string;
+  /** Display name for the competition, e.g. "NFL". */
+  league?: string;
+  season?: number;
+  /** Provider round label, e.g. "Super Bowl" or "Week 12". */
+  round?: string;
+  kickoff?: string;
+  date?: string;
+  time?: string;
+  venue?: string;
+  city?: string;
+  /** Short provider state summary, e.g. "Final". */
+  report?: string;
+}
+
+export interface AmericanFootballMatchesResponse {
+  matches: AmericanFootballMatch[];
+  count: number;
+  liveCount: number;
+  date?: string;
+  timezone?: string;
+  updatedAt: string;
+  via?: string;
+}
+
+export interface AmericanFootballStandingsRow {
+  rank: number;
+  team: AmericanFootballTeam;
+  wins: number;
+  losses: number;
+  ties: number;
+  played: number;
+  /** NFL regular-season win percentage; a tie counts as half a win. */
+  winPercentage: number;
+  pointsFor?: number;
+  pointsAgainst?: number;
+  pointDifferential?: number;
+  /** Streak text from the provider, e.g. "W3". */
+  streak?: string;
+  division?: string;
+  conference?: string;
+  /** Recent results, oldest first. NFL games can end in a tie. */
+  form?: AmericanFootballResult[];
+}
+
+export interface AmericanFootballStandingsGroup {
+  name: string;
+  rows: AmericanFootballStandingsRow[];
+}
+
+export interface AmericanFootballStandingsResponse {
+  leagueType: string;
+  season?: number;
+  groups: AmericanFootballStandingsGroup[];
+  updatedAt: string;
+  via?: string;
+}
+
+/* ----------------------------- parsing ----------------------------- */
+
+function afStr(value: unknown): string | undefined {
+  if (value == null) return undefined;
+  const s = String(value).trim();
+  return s.length ? s : undefined;
+}
+
+function afNum(value: unknown, fallback = 0): number {
+  const n = typeof value === "number" ? value : Number.parseFloat(String(value ?? ""));
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/** Provider rows arrive bare, wrapped in `{data}`, or nested under `matches`. */
+function afRows(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === "object") {
+    const obj = raw as { data?: unknown; matches?: unknown };
+    if (Array.isArray(obj.data)) return obj.data;
+    if (Array.isArray(obj.matches)) return obj.matches;
+  }
+  return [];
+}
+
+/**
+ * Scores arrive as "24 - 17". An absent score means the game has not kicked
+ * off, which is 0-0 rather than an error — the status carries that meaning.
+ */
+export function parseAmericanFootballScore(value: unknown): [number, number] {
+  const parts = String(value ?? "").match(/\d+/g);
+  if (!parts || parts.length === 0) return [0, 0];
+  const home = Number.parseInt(parts[0], 10);
+  const away = parts.length > 1 ? Number.parseInt(parts[1], 10) : 0;
+  return [Number.isFinite(home) ? home : 0, Number.isFinite(away) ? away : 0];
+}
+
+export function mapAmericanFootballStatus(description?: string): AmericanFootballMatch["status"] {
+  const t = (description || "").trim().toLowerCase();
+  switch (t) {
+    case "scheduled":
+      return "upcoming";
+    case "in progress":
+    case "end period":
+    case "half time":
+    case "suspended":
+      return "live";
+    case "finished":
+      return "finished";
+    case "postponed":
+      return "postponed";
+    case "cancelled":
+    case "canceled":
+    case "abandoned":
+      return "cancelled";
+    default: {
+      // The provider phrases states loosely; match keywords so a wording
+      // change upstream does not silently downgrade a live game.
+      if (/^(finished|final|ended)\b/.test(t)) return "finished";
+      if (/^(cancelled|canceled|abandoned)\b/.test(t)) return "cancelled";
+      if (/^postponed\b/.test(t)) return "postponed";
+      if (/(progress|period|half|quarter|overtime|\bot\b|suspended|interrupted|delay)/.test(t)) return "live";
+      if (/(scheduled|not started|to be announced|upcoming)/.test(t)) return "upcoming";
+      return "unknown";
+    }
+  }
+}
+
+function afFormatDate(date: Date, timezone: string, opts: Intl.DateTimeFormatOptions): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: timezone, ...opts }).format(date);
+  } catch {
+    return "";
+  }
+}
+
+/** Quarter-by-quarter list, skipping periods that carry no score. */
+export function parseAmericanFootballPeriods(
+  score: EnvAmericanFootballScore | undefined,
+): AmericanFootballPeriod[] {
+  if (!score) return [];
+  const periods: AmericanFootballPeriod[] = [];
+  const push = (label: string, raw: unknown) => {
+    if (raw == null || String(raw).trim() === "") return;
+    const [home, away] = parseAmericanFootballScore(raw);
+    periods.push({ label, home, away });
+  };
+  push("Q1", score.firstPeriod);
+  push("Q2", score.secondPeriod);
+  push("Q3", score.thirdPeriod);
+  push("Q4", score.fourthPeriod);
+  push("OT", score.firstOvertimePeriod);
+  push("2OT", score.secondOvertimePeriod);
+  return periods;
+}
+
+interface EnvAmericanFootballScore {
+  current?: string;
+  firstPeriod?: string;
+  secondPeriod?: string;
+  thirdPeriod?: string;
+  fourthPeriod?: string;
+  firstOvertimePeriod?: string;
+  secondOvertimePeriod?: string;
+}
+
+interface EnvAmericanFootballTeam {
+  id?: number | string;
+  logo?: string;
+  name?: string;
+  displayName?: string;
+  abbreviation?: string;
+}
+
+interface EnvAmericanFootballMatch {
+  id?: number | string;
+  round?: string;
+  date?: string;
+  /** Upstream this is a plain string such as "NFL". */
+  league?: string;
+  season?: number;
+  awayTeam?: EnvAmericanFootballTeam;
+  homeTeam?: EnvAmericanFootballTeam;
+  state?: {
+    description?: string;
+    period?: number;
+    clock?: number;
+    score?: EnvAmericanFootballScore;
+    report?: string;
+  };
+  venue?: { city?: string; name?: string; state?: string };
+}
+
+export function mapAmericanFootballMatch(
+  raw: EnvAmericanFootballMatch,
+  timezone = "UTC",
+): AmericanFootballMatch {
+  const state = raw.state?.description || "Unknown";
+  const [homeScore, awayScore] = parseAmericanFootballScore(raw.state?.score?.current);
+  const kickoff = raw.date ? new Date(raw.date) : null;
+  const valid = kickoff && !Number.isNaN(kickoff.getTime());
+  const periods = parseAmericanFootballPeriods(raw.state?.score);
+
+  // displayName is the human form ("Cincinnati Bengals"); name is the short
+  // one. Prefer the full name for the scoreboard, keep the code for badges.
+  const homeName = raw.homeTeam?.displayName || raw.homeTeam?.name || "Unknown";
+  const awayName = raw.awayTeam?.displayName || raw.awayTeam?.name || "Unknown";
+
+  return {
+    id: raw.id != null ? String(raw.id) : `${homeName}-${awayName}-${raw.date}`,
+    homeTeam: homeName,
+    awayTeam: awayName,
+    homeTeamId: raw.homeTeam?.id != null ? String(raw.homeTeam.id) : undefined,
+    awayTeamId: raw.awayTeam?.id != null ? String(raw.awayTeam.id) : undefined,
+    homeTeamLogo: raw.homeTeam?.logo,
+    awayTeamLogo: raw.awayTeam?.logo,
+    homeAbbreviation: afStr(raw.homeTeam?.abbreviation),
+    awayAbbreviation: afStr(raw.awayTeam?.abbreviation),
+    homeScore,
+    awayScore,
+    state,
+    status: mapAmericanFootballStatus(state),
+    overtime: periods.some((p) => p.label.includes("OT")),
+    periods,
+    period: typeof raw.state?.period === "number" ? raw.state.period : undefined,
+    clock: typeof raw.state?.clock === "number" ? raw.state.clock : undefined,
+    leagueType: afStr(raw.league),
+    league: afStr(raw.league),
+    season: typeof raw.season === "number" ? raw.season : undefined,
+    round: afStr(raw.round),
+    kickoff: raw.date,
+    date: valid ? afFormatDate(kickoff, timezone, { month: "short", day: "numeric" }) : undefined,
+    time: valid
+      ? afFormatDate(kickoff, timezone, { hour: "2-digit", minute: "2-digit", hour12: false })
+      : undefined,
+    venue: afStr(raw.venue?.name),
+    city: afStr(raw.venue?.city),
+    report: afStr(raw.state?.report),
+  };
+}
+
+/** Live first, then upcoming, then finished — the order a scoreboard wants. */
+export function sortAmericanFootballMatches(
+  matches: AmericanFootballMatch[],
+): AmericanFootballMatch[] {
+  const order: Record<AmericanFootballMatch["status"], number> = {
+    live: 0,
+    upcoming: 1,
+    unknown: 2,
+    postponed: 3,
+    cancelled: 4,
+    finished: 5,
+  };
+  return [...matches].sort((a, b) => {
+    const diff = (order[a.status] ?? 9) - (order[b.status] ?? 9);
+    if (diff !== 0) return diff;
+    return String(a.kickoff ?? "").localeCompare(String(b.kickoff ?? ""));
+  });
+}
+
+export function buildAmericanFootballMatches(
+  raw: unknown,
+  options: { date?: string; timezone?: string; via?: string } = {},
+): AmericanFootballMatchesResponse {
+  const timezone = options.timezone || "UTC";
+  const matches = afRows(raw)
+    .filter(
+      (m): m is EnvAmericanFootballMatch =>
+        Boolean(m) &&
+        typeof m === "object" &&
+        Boolean((m as EnvAmericanFootballMatch).homeTeam || (m as EnvAmericanFootballMatch).awayTeam),
+    )
+    .map((m) => mapAmericanFootballMatch(m, timezone));
+
+  const sorted = sortAmericanFootballMatches(matches);
+  return {
+    matches: sorted,
+    count: sorted.length,
+    liveCount: sorted.filter((m) => m.status === "live").length,
+    date: options.date,
+    timezone,
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
+}
+
+/**
+ * Win percentage, the NFL ranking basis. A tie counts as half a win, which is
+ * how the league computes it; a team that has not played has no percentage.
+ */
+export function americanFootballWinPercentage(wins: number, losses: number, ties: number): number {
+  const played = wins + losses + ties;
+  if (!Number.isFinite(played) || played <= 0) return 0;
+  return Math.round(((wins + ties / 2) / played) * 1000) / 10;
+}
+
+/** Form from a team's finished games, most recent first, as W/L/T. */
+export function buildAmericanFootballFormIndex(
+  matches: AmericanFootballMatch[],
+  length = 5,
+): Record<string, AmericanFootballResult[]> {
+  const byTeam = new Map<string, AmericanFootballMatch[]>();
+
+  for (const match of matches) {
+    if (match.status !== "finished") continue;
+    for (const team of [match.homeTeam, match.awayTeam]) {
+      if (!team || team === "Unknown") continue;
+      const list = byTeam.get(team) ?? [];
+      list.push(match);
+      byTeam.set(team, list);
+    }
+  }
+
+  const index: Record<string, AmericanFootballResult[]> = {};
+  for (const [team, list] of byTeam) {
+    const sorted = [...list].sort((a, b) =>
+      String(b.kickoff ?? "").localeCompare(String(a.kickoff ?? "")),
+    );
+    const form = sorted.slice(0, length).map((m) => {
+      const isHome = m.homeTeam === team;
+      const own = isHome ? m.homeScore : m.awayScore;
+      const other = isHome ? m.awayScore : m.homeScore;
+      if (own === other) return "T" as AmericanFootballResult;
+      return (own > other ? "W" : "L") as AmericanFootballResult;
+    });
+    index[team] = form;
+  }
+  return index;
+}
+
+export function buildAmericanFootballStandings(
+  raw: unknown,
+  options: { leagueType?: string; season?: number; via?: string } = {},
+): AmericanFootballStandingsResponse {
+  // Standings arrive as one entry per conference, each carrying its own team
+  // rows. Group by conference/division rather than flattening, because an NFL
+  // table is read division-first.
+  const groups: AmericanFootballStandingsGroup[] = [];
+
+  for (const row of afRows(raw)) {
+    if (!row || typeof row !== "object") continue;
+    const block = row as {
+      leagueName?: unknown;
+      abbreviation?: unknown;
+      division?: unknown;
+      year?: unknown;
+      data?: unknown;
+    };
+
+    const label = afStr(block.leagueName) || afStr(block.abbreviation) || "Standings";
+    const division = afStr(block.division);
+    const groupName = division && !label.includes(division) ? `${label} · ${division}` : label;
+
+    const rows: AmericanFootballStandingsRow[] = [];
+    for (const item of afRows(block.data)) {
+      if (!item || typeof item !== "object") continue;
+      const entry = item as {
+        team?: { id?: unknown; name?: unknown; displayName?: unknown; logo?: unknown; abbreviation?: unknown };
+        statistics?: { name?: unknown; value?: unknown }[];
+        division?: unknown;
+        conference?: unknown;
+      };
+      const statistics = Array.isArray(entry.statistics) ? entry.statistics : [];
+      // Statistics come as name/value pairs, so read by name rather than index.
+      const stat = (name: string): number | undefined => {
+        const hit = statistics.find(
+          (s) => String(s?.name ?? "").trim().toLowerCase() === name.toLowerCase(),
+        );
+        if (!hit) return undefined;
+        const n = afNum(hit.value, Number.NaN);
+        return Number.isFinite(n) ? n : undefined;
+      };
+
+      const teamName = afStr(entry.team?.displayName) ||
+        afStr(entry.team?.name) ||
+        afStr(entry.team?.abbreviation);
+      if (!teamName) continue;
+
+      const wins = stat("wins") ?? 0;
+      const losses = stat("losses") ?? 0;
+      const ties = stat("ties") ?? stat("ties_total") ?? 0;
+      const pointsFor = stat("pointsFor") ?? stat("points_for") ?? stat("pointsfor");
+      const pointsAgainst = stat("pointsAgainst") ?? stat("points_against") ?? stat("pointsagainst");
+
+      rows.push({
+        rank: rows.length + 1,
+        team: {
+          id: entry.team?.id != null ? String(entry.team.id) : undefined,
+          name: teamName,
+          abbreviation: afStr(entry.team?.abbreviation),
+          logo: afStr(entry.team?.logo),
+        },
+        wins,
+        losses,
+        ties,
+        played: wins + losses + ties,
+        winPercentage: americanFootballWinPercentage(wins, losses, ties),
+        pointsFor,
+        pointsAgainst,
+        pointDifferential:
+          pointsFor != null && pointsAgainst != null
+            ? Math.round((pointsFor - pointsAgainst) * 10) / 10
+            : undefined,
+        streak: afStr(statistics.find((s) => /streak/i.test(String(s?.name ?? "")))?.value as unknown),
+        division: afStr(entry.division) ?? division,
+        conference: afStr(entry.conference) ?? afStr(block.leagueName),
+      });
+    }
+
+    if (rows.length === 0) continue;
+    // Rank inside the group by win percentage, then point differential.
+    rows.sort((a, b) => {
+      if (b.winPercentage !== a.winPercentage) return b.winPercentage - a.winPercentage;
+      return (b.pointDifferential ?? 0) - (a.pointDifferential ?? 0);
+    });
+    rows.forEach((r, i) => {
+      r.rank = i + 1;
+    });
+
+    groups.push({ name: groupName, rows });
+  }
+
+  const firstYear = afRows(raw)
+    .map((r) => afNum((r as { year?: unknown })?.year, Number.NaN))
+    .find((n) => Number.isFinite(n));
+
+  return {
+    leagueType: options.leagueType || "NFL",
+    season: options.season ?? (firstYear || undefined),
+    groups,
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
+}

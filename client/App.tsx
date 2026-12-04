@@ -15,6 +15,7 @@ import Players from "./pages/Players";
 import Player from "./pages/Player";
 import Basketball from "./pages/Basketball";
 import BasketballMatchDetail from "./pages/BasketballMatchDetail";
+import AmericanFootball from "./pages/AmericanFootball";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -38,6 +39,10 @@ const App = () => (
           <Route path="/player/:playerId" element={<Player />} />
           <Route path="/basketball" element={<Basketball />} />
           <Route path="/basketball/match/:matchId" element={<BasketballMatchDetail />} />
+          {/* American football sits directly after basketball, matching the
+              order of the sport switcher on the home page. */}
+          <Route path="/nfl" element={<AmericanFootball />} />
+          <Route path="/american-football" element={<AmericanFootball />} />
           <Route path="/movies" element={<Movies />} />
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
           <Route path="*" element={<NotFound />} />
