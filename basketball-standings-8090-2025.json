@@ -1,0 +1,104 @@
+{
+  "payload": {
+    "league": {
+      "id": "8090",
+      "name": "Liga ACB",
+      "logo": "https://cdn.highlightly.net/leagues/8090.png",
+      "season": 2025
+    },
+    "groups": [
+      {
+        "name": "Regular season",
+        "rows": [
+          {
+            "rank": 1,
+            "team": {
+              "id": "501",
+              "name": "Real Madrid",
+              "logo": "https://cdn.highlightly.net/teams/501.png"
+            },
+            "played": 17,
+            "wins": 14,
+            "losses": 3,
+            "winPercentage": 82.4,
+            "scoredPoints": 1489,
+            "receivedPoints": 1351,
+            "pointDifferential": 8.1,
+            "pointsPerGame": 87.6,
+            "pointsAllowedPerGame": 79.5
+          },
+          {
+            "rank": 2,
+            "team": {
+              "id": "502",
+              "name": "Barcelona",
+              "logo": "https://cdn.highlightly.net/teams/502.png"
+            },
+            "played": 17,
+            "wins": 12,
+            "losses": 5,
+            "winPercentage": 70.6,
+            "scoredPoints": 1442,
+            "receivedPoints": 1398,
+            "pointDifferential": 2.6,
+            "pointsPerGame": 84.8,
+            "pointsAllowedPerGame": 82.2
+          },
+          {
+            "rank": 3,
+            "team": {
+              "id": "504",
+              "name": "Valencia Basket",
+              "logo": "https://cdn.highlightly.net/teams/504.png"
+            },
+            "played": 17,
+            "wins": 11,
+            "losses": 6,
+            "winPercentage": 64.7,
+            "scoredPoints": 1401,
+            "receivedPoints": 1372,
+            "pointDifferential": 1.7,
+            "pointsPerGame": 82.4,
+            "pointsAllowedPerGame": 80.7
+          },
+          {
+            "rank": 4,
+            "team": {
+              "id": "503",
+              "name": "Baskonia",
+              "logo": "https://cdn.highlightly.net/teams/503.png"
+            },
+            "played": 17,
+            "wins": 9,
+            "losses": 8,
+            "winPercentage": 52.9,
+            "scoredPoints": 1360,
+            "receivedPoints": 1388,
+            "pointDifferential": -1.6,
+            "pointsPerGame": 80,
+            "pointsAllowedPerGame": 81.6
+          },
+          {
+            "rank": 5,
+            "team": {
+              "id": "505",
+              "name": "Gran Canaria",
+              "logo": "https://cdn.highlightly.net/teams/505.png"
+            },
+            "played": 17,
+            "wins": 6,
+            "losses": 11,
+            "winPercentage": 35.3,
+            "scoredPoints": 1302,
+            "receivedPoints": 1401,
+            "pointDifferential": -5.8,
+            "pointsPerGame": 76.6,
+            "pointsAllowedPerGame": 82.4
+          }
+        ]
+      }
+    ],
+    "updatedAt": "2026-12-04T00:46:49.441Z",
+    "via": "snapshot"
+  }
+}
