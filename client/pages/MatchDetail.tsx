@@ -5,9 +5,11 @@ import MatchTimeline from "@/components/MatchTimeline";
 import LineupsPanel from "@/components/LineupsPanel";
 import MatchStatsPanel from "@/components/MatchStatsPanel";
 import BoxScorePanel from "@/components/BoxScorePanel";
+import MomentumPanel from "@/components/MomentumPanel";
 import { useMatchEvents } from "@/hooks/useMatchEvents";
 import { useLineups } from "@/hooks/useLineups";
 import { useBoxScore, useMatchStatistics } from "@/hooks/useMatchStats";
+import { useMomentum } from "@/hooks/useMomentum";
 
 function TeamBadge({
   logo,
@@ -81,7 +83,10 @@ function StatBar({
 }
 
 export default function MatchDetail() {
-  const { id } = useParams();
+  // The route declares this param as :matchId (see client/App.tsx). Reading a
+  // differently named key silently yields undefined and the page then renders
+  // its "Match not found" branch for every valid URL.
+  const { matchId: id } = useParams();
   const navigate = useNavigate();
 
   const {
@@ -123,6 +128,14 @@ export default function MatchDetail() {
     source: boxSource,
     refetch: refetchBox,
   } = useBoxScore(id);
+
+  const {
+    momentum,
+    loading: momentumLoading,
+    error: momentumError,
+    source: momentumSource,
+    refetch: refetchMomentum,
+  } = useMomentum(id);
 
   if (!id) {
     return (
@@ -249,6 +262,17 @@ export default function MatchDetail() {
           </div>
 
           <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="space-y-6">
+            {/* Derived momentum: recent form, head-to-head, live pressure */}
+            <MomentumPanel
+              momentum={momentum}
+              loading={momentumLoading}
+              error={momentumError}
+              source={momentumSource}
+              onRefresh={refetchMomentum}
+              homeName={match.homeTeam}
+              awayName={match.awayTeam}
+            />
+
             {/* Provider team statistics (possession, shots, passes, xG…) */}
             <MatchStatsPanel
               stats={stats}

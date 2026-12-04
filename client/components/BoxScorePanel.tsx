@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AlertCircle, ChevronDown, LayoutGrid, Star, UserRound } from 'lucide-react';
 import type { BoxScorePlayer, BoxScoreResponse, BoxScoreTeam } from '@shared/sports-core';
 
@@ -110,6 +111,16 @@ function PlayerRow({ player, showExtras }: { player: BoxScorePlayer; showExtras:
               className={`w-3 h-3 text-slate-600 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
             />
           </button>
+          {player.id != null && (
+            <Link
+              to={`/player/${player.id}`}
+              onClick={(e) => e.stopPropagation()}
+              className="ml-1 text-[10px] text-slate-600 hover:text-[#00ff88] transition-colors inline-block align-middle"
+              title={`Open ${player.name}'s profile`}
+            >
+              profile →
+            </Link>
+          )}
         </td>
         <td className={`py-2 px-1 text-center text-xs tabular-nums ${ratingTone(player.matchRating)}`}>
           {metricValue(player, 'rating')}

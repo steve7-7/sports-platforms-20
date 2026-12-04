@@ -6,6 +6,18 @@ import { getLiveMatchesHandler, getLiveMatchesHealthHandler } from "./routes/mat
 import { getMatchDetailHandler, getMatchEventsHandler } from "./routes/match-detail";
 import { getMatchLineupsHandler } from "./routes/lineups";
 import { getMatchBoxScoreHandler, getMatchStatisticsHandler } from "./routes/match-stats";
+import { getMatchMomentumHandler } from "./routes/momentum";
+import { getPlayerHandler, getPlayerSearchHandler } from "./routes/players";
+import {
+  getBasketballCountriesHandler,
+  getBasketballHeadToHeadHandler,
+  getBasketballLeaguesHandler,
+  getBasketballMatchDetailHandler,
+  getBasketballMatchesHandler,
+  getBasketballStandingsHandler,
+  getBasketballTeamFormHandler,
+  getBasketballTeamStatisticsHandler,
+} from "./routes/basketball";
 import { getCountriesHandler, getCountryLeaguesHandler } from "./routes/countries";
 import { getLeaguesHandler, getLeagueDetailHandler, getLeagueStandingsHandler, getLeagueTeamsHandler } from "./routes/leagues";
 
@@ -30,6 +42,21 @@ export function createServer() {
   app.get("/api/matches/:matchId", getMatchDetailHandler);
   app.get("/api/matches/:matchId/events", getMatchEventsHandler);
   app.get("/api/matches/:matchId/lineups", getMatchLineupsHandler);
+  app.get("/api/matches/:matchId/momentum", getMatchMomentumHandler);
+  // Player endpoints are top-level: players exist independently of a fixture.
+  app.get("/api/players", getPlayerSearchHandler);
+  app.get("/api/players/:playerId", getPlayerHandler);
+
+  // Basketball is a separate provider namespace with its own shapes; none of
+  // these reuse the football handlers.
+  app.get("/api/basketball/countries", getBasketballCountriesHandler);
+  app.get("/api/basketball/leagues", getBasketballLeaguesHandler);
+  app.get("/api/basketball/matches", getBasketballMatchesHandler);
+  app.get("/api/basketball/leagues/:leagueId/standings", getBasketballStandingsHandler);
+  app.get("/api/basketball/matches/:matchId", getBasketballMatchDetailHandler);
+  app.get("/api/basketball/teams/:teamId/form", getBasketballTeamFormHandler);
+  app.get("/api/basketball/teams/:teamId/statistics", getBasketballTeamStatisticsHandler);
+  app.get("/api/basketball/head-to-head", getBasketballHeadToHeadHandler);
   app.get("/api/matches/:matchId/statistics", getMatchStatisticsHandler);
   app.get("/api/matches/:matchId/box-score", getMatchBoxScoreHandler);
   app.get("/api/live-matches/health", getLiveMatchesHealthHandler);

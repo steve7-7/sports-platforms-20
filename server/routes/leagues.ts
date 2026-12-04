@@ -3,7 +3,7 @@ import type { LeagueSummary, LeaguesResponse, StandingsResponse } from "@shared/
 import {
   buildFormIndex,
   mapMatch,
-  zoneForRank,
+  zonesForTable,
   type HighlightlyMatch,
   type StandingsGroup,
   type StandingsRow,
@@ -206,8 +206,6 @@ async function formForLeague(leagueId: string, season: string): Promise<Record<s
   return {};
 }
 
-const zoneLabel = zoneForRank;
-
 /** Build the API payload from a provider standings response. */
 function buildStandingsPayload(
   leagueId: string,
@@ -256,9 +254,11 @@ function buildStandingsPayload(
       };
     });
 
+    // Zone rules only describe domestic leagues; a 36-team continental table
+    // has no relegation places, so the builder passes the competition name.
     return {
       name: group.name || "Table",
-      rows: rows.map((row) => ({ ...row, zone: zoneLabel(row.rank, rows.length) })),
+      rows: zonesForTable(rows, raw.league?.name),
     };
   });
 

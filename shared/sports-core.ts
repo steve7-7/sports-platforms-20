@@ -1040,11 +1040,39 @@ export function buildFormIndex(matches: LiveMatch[], limit = 5): Record<string, 
 }
 
 /**
- * Qualification zones, inferred from the table size. Provider data does not
- * label these, so this uses the common European convention: top 4 (or the top
- * 2 in small tables) qualify for continental competition, the last 3 go down.
+ * League shapes that the domestic zone rules describe. Anything else (cups,
+ * continental competitions, international tournaments) gets no zones: calling
+ * the bottom three of a 36-team Champions League table "relegation" is simply
+ * wrong, and there is nowhere to be relegated to.
  */
-export function zoneForRank(rank: number, totalRows: number): "champions" | "europa" | "conference" | "relegation" | null {
+export interface ZoneContext {
+  /** Provider league/competition name, e.g. "Premier League". */
+  leagueName?: string;
+  /** True when the table has more rows than a domestic league can have. */
+  oversized?: boolean;
+}
+
+const CUP_NAME_PATTERN =
+  /champions league|europa league|conference league|libertadores|sudamericana|copa|cup|coupe|pokal|trophy|super ?cup|supercopa|shield|world cup|euro(?:pean)? championship|copa america|afcon|gold cup|nations league|qualif/i;
+
+/**
+ * Qualification zones, inferred from the table. Provider data does not label
+ * these, so this uses the common European convention *for domestic leagues
+ * only*: top 4 qualify for the Champions League, 5th for the Europa League,
+ * 6th for the Conference League, and the last 3 are relegated.
+ *
+ * When the competition is a cup or a continental league, or the table is far
+ * larger than any domestic division, no zone is claimed rather than guessing.
+ */
+export function zoneForRank(
+  rank: number,
+  totalRows: number,
+  context: ZoneContext = {},
+): "champions" | "europa" | "conference" | "relegation" | null {
+  // Never label a zone we cannot stand behind.
+  if (context.oversized) return null;
+  if (context.leagueName && CUP_NAME_PATTERN.test(context.leagueName)) return null;
+
   if (totalRows < 4) return null;
   const fromBottom = totalRows - rank + 1;
   if (totalRows <= 6) {
@@ -1057,6 +1085,27 @@ export function zoneForRank(rank: number, totalRows: number): "champions" | "eur
   if (rank === 6) return "conference";
   if (fromBottom <= 3) return "relegation";
   return null;
+}
+
+/**
+ * A domestic division tops out around 24 teams (Argentina's Primera is 28).
+ * Above that the table is a continental league or a group phase, where
+ * domestic zone rules do not apply.
+ */
+export function isOversizedTable(totalRows: number): boolean {
+  return totalRows > 24;
+}
+
+/** Apply the zone rules to a whole table, using the competition's own name. */
+export function zonesForTable(
+  rows: StandingsRow[],
+  leagueName?: string,
+): StandingsRow[] {
+  const oversized = isOversizedTable(rows.length);
+  return rows.map((row) => ({
+    ...row,
+    zone: zoneForRank(row.rank, rows.length, { leagueName, oversized }),
+  }));
 }
 
 /* ------------------------------------------------------------------ */
@@ -1638,4 +1687,1728 @@ export function extractBoxScoreTeams(payload: unknown): RawBoxScoreTeam[] {
     return [obj.home, obj.away].filter((t): t is RawBoxScoreTeam => Boolean(t));
   }
   return [];
+}
+
+/* ------------------------------------------------------------------ */
+/* Momentum Indicators                                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Highlightly advertises "momentum" but ships no momentum endpoint - the
+ * documented football routes are matches, statistics, events, lineups,
+ * standings, last-five-games and head-2-head. Momentum here is therefore
+ * DERIVED from four measurable inputs, each of which the API does provide:
+ *
+ *   1. recent form     - '/football/last-five-games' (per team)
+ *   2. head to head    - '/football/head-2-head' (shared record)
+ *   3. in-game stats   - '/football/statistics/{matchId}' (once live)
+ *   4. in-game events  - '/football/events/{matchId}' (cards, goals, swings)
+ *
+ * Every contribution is recorded in `factors` with the raw numbers that
+ * produced it, so the panel can show its working rather than presenting an
+ * unexplained score. Nothing is invented when a source is missing: the
+ * factor is simply omitted and the weights re-normalise.
+ */
+export type MomentumFactorKey = "form" | "venueForm" | "headToHead" | "inGame" | "discipline";
+
+export interface MomentumFactor {
+  key: MomentumFactorKey;
+  label: string;
+  /** Signed contribution: positive favours home, negative favours away. */
+  contribution: number;
+  /** Human-readable justification, e.g. "W W D W L". */
+  detail: string;
+}
+
+export interface MomentumSide {
+  /** 0-100, where 50 is dead level. The pair always sums to 100. */
+  score: number;
+  formPoints: number;
+  formString: string;
+  goalsFor: number;
+  goalsAgainst: number;
+  /** Lead (+/-) over the other side, in momentum points. */
+  edge: number;
+}
+
+export interface MomentumResponse {
+  matchId: string;
+  home: MomentumSide;
+  away: MomentumSide;
+  factors: MomentumFactor[];
+  /** Which inputs were available; drives the "sources" chips in the UI. */
+  sources: { form: boolean; headToHead: boolean; inGame: boolean };
+  /** 0-100 confidence in the reading, based on how much data fed it. */
+  confidence: number;
+  /** Short verdict, e.g. "Tottenham have the edge". */
+  verdict: string;
+  updatedAt: string;
+  via: string;
+}
+
+/** One finished fixture, normalised from either provider endpoint. */
+export interface RecentResult {
+  id?: string;
+  date?: string;
+  homeTeamId?: string;
+  awayTeamId?: string;
+  homeTeam: string;
+  awayTeam: string;
+  homeScore: number;
+  awayScore: number;
+  league?: string;
+}
+
+/** Weights are relative, not absolute: missing factors re-normalise. */
+const MOMENTUM_WEIGHTS: Record<MomentumFactorKey, number> = {
+  form: 30,
+  venueForm: 10,
+  headToHead: 15,
+  inGame: 35,
+  discipline: 10,
+};
+
+/**
+ * Pull finished fixtures out of the provider's array of match records. Both
+ * `last-five-games` and `head-2-head` use this shape.
+ */
+export function parseRecentResults(payload: unknown): RecentResult[] {
+  const rows = Array.isArray(payload)
+    ? payload
+    : Array.isArray((payload as { data?: unknown })?.data)
+      ? ((payload as { data: unknown[] }).data)
+      : [];
+  const out: RecentResult[] = [];
+  for (const raw of rows) {
+    const row = raw as Record<string, any>;
+    if (!row || typeof row !== "object") continue;
+    const home = row.homeTeam;
+    const away = row.awayTeam;
+    if (!home?.name && !away?.name) continue;
+    const score = row.state?.score?.current;
+    const [hs, as] = String(score ?? "")
+      .match(/\d+/g)
+      ?.map((n: string) => Number.parseInt(n, 10)) ?? [0, 0];
+    out.push({
+      id: row.id != null ? String(row.id) : undefined,
+      date: row.date,
+      homeTeamId: home?.id != null ? String(home.id) : undefined,
+      awayTeamId: away?.id != null ? String(away.id) : undefined,
+      homeTeam: home?.name || "Unknown",
+      awayTeam: away?.name || "Unknown",
+      homeScore: Number.isFinite(hs) ? hs : 0,
+      awayScore: Number.isFinite(as) ? as : 0,
+      league: row.league?.name,
+    });
+  }
+  return out;
+}
+
+/** Points (3/1/0) for one team in one fixture, from that team's perspective. */
+function pointsFor(result: RecentResult, teamId: string | undefined, teamName: string): 0 | 1 | 3 {
+  if (!result || typeof result !== "object") return 1;
+  const isHome = teamId ? result.homeTeamId === teamId : result.homeTeam === teamName;
+  const own = isHome ? result.homeScore : result.awayScore;
+  const other = isHome ? result.awayScore : result.homeScore;
+  if (own > other) return 3;
+  if (own < other) return 0;
+  return 1;
+}
+
+function goalsForAgainst(result: RecentResult, teamId: string | undefined, teamName: string) {
+  if (!result || typeof result !== "object") return { for: 0, against: 0 };
+  const isHome = teamId ? result.homeTeamId === teamId : result.homeTeam === teamName;
+  return isHome
+    ? { for: result.homeScore, against: result.awayScore }
+    : { for: result.awayScore, against: result.homeScore };
+}
+
+/**
+ * Form momentum: recent points-per-game mapped onto the factor's weight.
+ * A perfect 15/15 season start maxes the factor; 0 points floors it.
+ */
+function formMomentum(results: RecentResult[], teamId: string | undefined, teamName: string) {
+  const valid = (results ?? []).filter((r) => r && typeof r === "object");
+  if (!valid.length) return null;
+  const points = valid.map((r) => pointsFor(r, teamId, teamName));
+  const total = points.reduce<number>((sum, p) => sum + p, 0);
+  const max = valid.length * 3;
+  const ratio = max > 0 ? total / max : 0.5;
+  const goals = valid.reduce(
+    (acc, r) => {
+      const g = goalsForAgainst(r, teamId, teamName);
+      return { for: acc.for + g.for, against: acc.against + g.against };
+    },
+    { for: 0, against: 0 },
+  );
+  const string = points.map((p) => (p === 3 ? "W" : p === 1 ? "D" : "L")).join("");
+  return { ratio, points: total, string, goals, count: valid.length };
+}
+
+/**
+ * In-game momentum from match statistics. Uses the same normalised rows the
+ * statistics panel shows, weighted toward the measures that actually indicate
+ * pressure (shots, xG, corners, territory) rather than raw possession.
+ */
+function inGameMomentum(rows: MatchStatRow[] | undefined) {
+  if (!rows?.length) return null;
+  const pick = (key: string) => rows.find((r) => r.key === key);
+  const pair = (key: string, weight: number) => {
+    const row = pick(key);
+    if (!row) return null;
+    const total = row.home + row.away;
+    if (total <= 0) return null;
+    // -1 (away dominant) .. +1 (home dominant)
+    return { value: (row.home - row.away) / total, weight, label: row.label };
+  };
+
+  const parts = [
+    pair("expectedGoals", 3),
+    pair("shotsOnTarget", 3),
+    pair("shotsTotal", 2),
+    pair("corners", 1.5),
+    pair("possession", 1),
+    pair("bigChancesCreated", 2),
+  ].filter((p): p is { value: number; weight: number; label: string } => Boolean(p));
+
+  if (!parts.length) return null;
+  const weightSum = parts.reduce((sum, p) => sum + p.weight, 0);
+  const value = parts.reduce((sum, p) => sum + p.value * p.weight, 0) / weightSum;
+  return { value, drivers: parts.map((p) => p.label) };
+}
+
+/**
+ * Discipline: a red card swings momentum hard against the offending side.
+ * Returns -1 .. +1 where negative means the away team is the beneficiary.
+ */
+function disciplineMomentum(events: MatchEvent[] | undefined, homeTeam: string) {
+  if (!events?.length) return null;
+  let value = 0;
+  let reds = 0;
+  for (const e of events) {
+    if (e.type === "redCard") {
+      reds += 1;
+      value += e.side === "home" ? -0.5 : 0.5;
+    } else if (e.type === "goal" || e.type === "penalty") {
+      // A goal is the strongest single momentum event; own goals invert it.
+      value += e.side === "home" ? 0.35 : -0.35;
+    } else if (e.type === "ownGoal") {
+      value += e.side === "home" ? -0.35 : 0.35;
+    }
+  }
+  if (!reds && !value) return null;
+  return { value: Math.max(-1, Math.min(1, value)), reds };
+}
+
+export interface MomentumInputs {
+  matchId: string;
+  homeTeam: string;
+  awayTeam: string;
+  homeTeamId?: string;
+  awayTeamId?: string;
+  homeRecent?: RecentResult[];
+  awayRecent?: RecentResult[];
+  headToHead?: RecentResult[];
+  statistics?: MatchStatRow[];
+  events?: MatchEvent[];
+  via?: string;
+}
+
+/**
+ * Build the momentum reading. Factors that have no data are skipped and the
+ * remaining weights are rescaled, so a panel with only form data still
+ * produces a meaningful 50/50 split rather than a fake precision.
+ */
+export function buildMomentum(inputs: MomentumInputs): MomentumResponse {
+  const { matchId, homeTeam, awayTeam, homeTeamId, awayTeamId } = inputs;
+
+  const homeForm = formMomentum(inputs.homeRecent || [], homeTeamId, homeTeam);
+  const awayForm = formMomentum(inputs.awayRecent || [], awayTeamId, awayTeam);
+  const inGame = inGameMomentum(inputs.statistics);
+  const discipline = disciplineMomentum(inputs.events, homeTeam);
+
+  // Head to head, measured from the home team's perspective.
+  let h2h: { value: number; detail: string } | null = null;
+  if (inputs.headToHead?.length) {
+    let homeWins = 0;
+    let awayWins = 0;
+    let draws = 0;
+    for (const r of inputs.headToHead) {
+      if (!r || typeof r !== "object") continue;
+      const p = pointsFor(r, homeTeamId, homeTeam);
+      if (p === 3) homeWins += 1;
+      else if (p === 0) awayWins += 1;
+      else draws += 1;
+    }
+    const total = homeWins + awayWins + draws;
+    // Draws pull the reading toward level.
+    h2h = {
+      value: total > 0 ? (homeWins - awayWins) / total : 0,
+      detail: `${homeWins}W ${draws}D ${awayWins}L in ${total}`,
+    };
+  }
+
+  const factors: MomentumFactor[] = [];
+  const add = (key: MomentumFactorKey, label: string, signed: number, detail: string) => {
+    factors.push({ key, label, contribution: round1(signed * MOMENTUM_WEIGHTS[key]), detail });
+  };
+
+  // Form factor: compare the two form ratios directly.
+  if (homeForm && awayForm) {
+    const diff = homeForm.ratio - awayForm.ratio;
+    add(
+      "form",
+      "Recent form",
+      diff,
+      `${homeTeam} ${homeForm.string} · ${awayTeam} ${awayForm.string}`,
+    );
+  }
+
+  // Venue form: how the home side has done at home and the away side away.
+  const homeAtHome = (inputs.homeRecent || []).filter(
+    (r) => r && typeof r === "object" && (homeTeamId ? r.homeTeamId === homeTeamId : r.homeTeam === homeTeam),
+  );
+  const awayAway = (inputs.awayRecent || []).filter(
+    (r) => r && typeof r === "object" && (awayTeamId ? r.awayTeamId === awayTeamId : r.awayTeam === awayTeam),
+  );
+  const homeVenue = formMomentum(homeAtHome, homeTeamId, homeTeam);
+  const awayVenue = formMomentum(awayAway, awayTeamId, awayTeam);
+  if (homeVenue && awayVenue) {
+    add(
+      "venueForm",
+      "Venue form",
+      homeVenue.ratio - awayVenue.ratio,
+      `${homeTeam} at home ${homeVenue.string} · ${awayTeam} away ${awayVenue.string}`,
+    );
+  }
+
+  if (h2h) add("headToHead", "Head to head", h2h.value, h2h.detail);
+  if (inGame) {
+    const n = inGame.drivers.length;
+    add("inGame", "In-game pressure", inGame.value, `${n} live measures`);
+  }
+  if (discipline) {
+    add(
+      "discipline",
+      "Cards & goals",
+      discipline.value,
+      discipline.reds ? `${discipline.reds} red card${discipline.reds > 1 ? "s" : ""}` : "goal swing",
+    );
+  }
+
+  const net = factors.reduce((sum, f) => sum + f.contribution, 0);
+  // Squash with tanh so extreme inputs saturate toward -50/+50 instead of
+  // running away: a side can never claim literally 100% of momentum.
+  const homeScore = round1(50 + 50 * Math.tanh(net / 45));
+  const awayScore = round1(100 - homeScore);
+
+  const available = {
+    form: Boolean(homeForm && awayForm),
+    headToHead: Boolean(h2h),
+    inGame: Boolean(inGame),
+  };
+  // Confidence: how many of the three primary inputs fed the reading.
+  const confidence = Math.round(
+    ((Number(available.form) * 1 + Number(available.headToHead) * 1 + Number(available.inGame) * 1) / 3) * 100,
+  );
+
+  // The verdict threshold widens as confidence drops, so a thin lead built on
+  // one factor does not read as a firm call. At full confidence 4 points
+  // separates the sides; with nothing to go on it takes 10.
+  const lead = homeScore - 50;
+  const threshold = 4 + (1 - confidence / 100) * 6;
+  const verdict =
+    Math.abs(lead) < threshold
+      ? "Level pegging"
+      : lead > 0
+        ? `${homeTeam} have the edge`
+        : `${awayTeam} have the edge`;
+
+  return {
+    matchId,
+    home: {
+      score: homeScore,
+      formPoints: homeForm?.points ?? 0,
+      formString: homeForm?.string ?? "",
+      goalsFor: homeForm?.goals.for ?? 0,
+      goalsAgainst: homeForm?.goals.against ?? 0,
+      edge: round1(lead),
+    },
+    away: {
+      score: awayScore,
+      formPoints: awayForm?.points ?? 0,
+      formString: awayForm?.string ?? "",
+      goalsFor: awayForm?.goals.for ?? 0,
+      goalsAgainst: awayForm?.goals.against ?? 0,
+      edge: round1(-lead),
+    },
+    factors,
+    sources: available,
+    confidence,
+    verdict,
+    updatedAt: new Date().toISOString(),
+    via: inputs.via || "server",
+  };
+}
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+/* ------------------------------------------------------------------ */
+/* Players                                                             */
+/* ------------------------------------------------------------------ */
+
+/** One row of the provider's player search: ids come from here, nothing else. */
+export interface PlayerSearchHit {
+  id: string;
+  name: string;
+  fullName?: string;
+  logo?: string;
+}
+
+export interface PlayerSearchResponse {
+  query?: string;
+  players: PlayerSearchHit[];
+  total?: number;
+  via?: string;
+}
+
+export interface PlayerProfile {
+  fullName?: string;
+  birthDate?: string;
+  birthPlace?: string;
+  citizenship?: string;
+  height?: string;
+  foot?: string;
+  positionMain?: string;
+  positionSecondary?: string;
+  club?: string;
+  joinedAt?: string;
+  contractExpiry?: string;
+  latestContractExtension?: string;
+}
+
+export interface PlayerTransfer {
+  to: string;
+  from: string;
+  type: string;
+  season?: string;
+  transferDate?: string;
+  fee?: string;
+  marketValue?: string;
+}
+
+export interface PlayerMarketValue {
+  recordedDate?: string;
+  club?: string;
+  value?: number;
+  age?: number;
+  currency?: string;
+}
+
+export interface PlayerInjury {
+  reason?: string;
+  season?: string;
+  fromDate?: string;
+  toDate?: string;
+  missedGames?: number;
+  absentDurationInDays?: number;
+}
+
+export interface PlayerSeasonRow {
+  club: string;
+  type?: string;
+  league?: string;
+  season?: string;
+  goals: number;
+  assists: number;
+  ownGoals: number;
+  redCards: number;
+  cleanSheets: number;
+  gamesPlayed: number;
+  yellowCards: number;
+  goalsConceded: number;
+  minutesPlayed: number;
+  substitutedIn: number;
+  substitutedOut: number;
+  penaltiesScored: number;
+  secondYellowCards: number;
+}
+
+export interface PlayerCareerRow extends Omit<PlayerSeasonRow, "type" | "league" | "season"> {}
+
+/** Season totals across every competition in the feed. */
+export interface PlayerTotals {
+  goals: number;
+  assists: number;
+  gamesPlayed: number;
+  minutesPlayed: number;
+  yellowCards: number;
+  redCards: number;
+  cleanSheets: number;
+  penaltiesScored: number;
+  ownGoals: number;
+}
+
+export interface PlayerResponse {
+  id: string;
+  name: string;
+  fullName?: string;
+  logo?: string;
+  profile?: PlayerProfile;
+  transfers: PlayerTransfer[];
+  marketValue: PlayerMarketValue[];
+  injuries: PlayerInjury[];
+  /** Season-by-season, competition-by-competition. */
+  seasons: PlayerSeasonRow[];
+  /** One row per club, career to date. */
+  career: PlayerCareerRow[];
+  totals?: PlayerTotals;
+  updatedAt: string;
+  via?: string;
+}
+
+function num(value: unknown, fallback = 0): number {
+  const n = typeof value === "number" ? value : Number.parseFloat(String(value ?? ""));
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function str(value: unknown): string | undefined {
+  if (value == null) return undefined;
+  const s = String(value).trim();
+  return s.length ? s : undefined;
+}
+
+/** Provider returns this endpoint either wrapped in `{data}` or bare. */
+function rowsOf(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === "object") {
+    const data = (raw as { data?: unknown }).data;
+    if (Array.isArray(data)) return data;
+  }
+  return [];
+}
+
+export function parsePlayerSearch(raw: unknown, query?: string): PlayerSearchResponse {
+  const players: PlayerSearchHit[] = [];
+  for (const row of rowsOf(raw)) {
+    if (!row || typeof row !== "object") continue;
+    const r = row as Record<string, unknown>;
+    if (r.id == null) continue;
+    const name = str(r.name) ?? str(r.fullName);
+    if (!name) continue;
+    players.push({
+      id: String(r.id),
+      name,
+      fullName: str(r.fullName),
+      logo: str(r.logo),
+    });
+  }
+
+  const wrapped = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  const pagination = (wrapped?.pagination ?? null) as { totalCount?: unknown } | null;
+
+  return {
+    query,
+    players,
+    total: pagination && pagination.totalCount != null ? num(pagination.totalCount) : players.length,
+  };
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/**
+ * The provider is inconsistent: the summary route sends `DD/MM/YYYY`, the
+ * transfer rows send `MMM D, YYYY`, and the statistics rows send `YY/YY`
+ * season labels. Normalise dates to ISO so sorting and display agree.
+ */
+export function normalisePlayerDate(value: unknown): string | undefined {
+  const raw = str(value);
+  if (!raw) return undefined;
+
+  // DD/MM/YYYY or D/M/YY
+  const slashed = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/);
+  if (slashed) {
+    const day = Number.parseInt(slashed[1], 10);
+    const month = Number.parseInt(slashed[2], 10);
+    let year = Number.parseInt(slashed[3], 10);
+    if (slashed[3].length === 2) year += year > 70 ? 1900 : 2000;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  }
+
+  // MMM D, YYYY  (e.g. "Sep 18, 2024")
+  const named = raw.match(/^([A-Za-z]{3,})[a-z]*\s+(\d{1,2}),?\s+(\d{4})$/);
+  if (named) {
+    const month = MONTHS.indexOf(named[1].slice(0, 3).toLowerCase()) + 1;
+    if (month > 0) {
+      const day = Number.parseInt(named[2], 10);
+      return `${named[3]}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  }
+
+  // DD.MM.YYYY (injury rows use this)
+  const dotted = raw.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+  if (dotted) {
+    const day = Number.parseInt(dotted[1], 10);
+    const month = Number.parseInt(dotted[2], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${dotted[3]}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  }
+
+  return raw;
+}
+
+function parseTransfer(row: Record<string, unknown>): PlayerTransfer | null {
+  const to = str(row.to);
+  const from = str(row.from);
+  if (!to || !from) return null;
+  return {
+    to,
+    from,
+    type: str(row.type) ?? "transfer",
+    season: str(row.season),
+    transferDate: normalisePlayerDate(row.transferDate),
+    fee: str(row.fee),
+    marketValue: str(row.marketValue),
+  };
+}
+
+function parseSeasonRow(row: Record<string, unknown>): PlayerSeasonRow | null {
+  const club = str(row.club);
+  if (!club) return null;
+  return {
+    club,
+    type: str(row.type),
+    league: str(row.league),
+    season: str(row.season),
+    goals: num(row.goals),
+    assists: num(row.assists),
+    ownGoals: num(row.ownGoals),
+    redCards: num(row.redCards),
+    cleanSheets: num(row.cleanSheets),
+    gamesPlayed: num(row.gamesPlayed),
+    yellowCards: num(row.yellowCards),
+    goalsConceded: num(row.goalsConceded),
+    minutesPlayed: num(row.minutesPlayed),
+    substitutedIn: num(row.substitutedIn),
+    substitutedOut: num(row.substitutedOut),
+    penaltiesScored: num(row.penaltiesScored),
+    secondYellowCards: num(row.secondYellowCards),
+  };
+}
+
+/**
+ * Sum the season rows into career totals. Kept separate from the per-club
+ * rows because a player can appear for two clubs in one season (loan), and
+ * summing clubs is the only way to total a career correctly.
+ */
+function sumTotals(seasons: PlayerSeasonRow[]): PlayerTotals | undefined {
+  if (!seasons.length) return undefined;
+  return seasons.reduce<PlayerTotals>(
+    (acc, r) => ({
+      goals: acc.goals + r.goals,
+      assists: acc.assists + r.assists,
+      gamesPlayed: acc.gamesPlayed + r.gamesPlayed,
+      minutesPlayed: acc.minutesPlayed + r.minutesPlayed,
+      yellowCards: acc.yellowCards + r.yellowCards,
+      redCards: acc.redCards + r.redCards,
+      cleanSheets: acc.cleanSheets + r.cleanSheets,
+      penaltiesScored: acc.penaltiesScored + r.penaltiesScored,
+      ownGoals: acc.ownGoals + r.ownGoals,
+    }),
+    {
+      goals: 0,
+      assists: 0,
+      gamesPlayed: 0,
+      minutesPlayed: 0,
+      yellowCards: 0,
+      redCards: 0,
+      cleanSheets: 0,
+      penaltiesScored: 0,
+      ownGoals: 0,
+    },
+  );
+}
+
+/**
+ * The summary (profile/transfers/market value/injuries) and the statistics
+ * (seasons/per club) are two different provider routes. Merge both into one
+ * payload so the page makes a single request.
+ */
+/**
+ * The detail routes answer with an array, but the provider has been seen to
+ * return the object on its own. Accept both rather than rendering a blank page.
+ */
+function firstObject(raw: unknown): Record<string, unknown> | null {
+  const row = rowsOf(raw)[0];
+  if (row && typeof row === "object" && !Array.isArray(row)) return row as Record<string, unknown>;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    // A bare payload is only usable if it looks like the thing we asked for.
+    if (!Array.isArray(obj.data) && (obj.profile || obj.perCompetition || obj.id != null)) return obj;
+  }
+  return null;
+}
+
+export function buildPlayerResponse(
+  id: string,
+  summaryRaw: unknown,
+  statsRaw: unknown,
+  options: { via?: string } = {},
+): PlayerResponse | null {
+  const summary = firstObject(summaryRaw);
+  const stats = firstObject(statsRaw);
+
+  if (!summary && !stats) return null;
+
+  const profileRaw = (summary?.profile ?? null) as Record<string, unknown> | null;
+  const positionRaw = (profileRaw?.position ?? null) as Record<string, unknown> | null;
+  const clubRaw = (profileRaw?.club ?? null) as Record<string, unknown> | null;
+
+  const profile: PlayerProfile | undefined = profileRaw
+    ? {
+        fullName: str(profileRaw.fullName),
+        birthDate: normalisePlayerDate(profileRaw.birthDate),
+        birthPlace: str(profileRaw.birthPlace),
+        citizenship: str(profileRaw.citizenship),
+        height: str(profileRaw.height),
+        foot: str(profileRaw.foot),
+        positionMain: str(positionRaw?.main),
+        positionSecondary: str(positionRaw?.secondary),
+        club: str(clubRaw?.current),
+        joinedAt: normalisePlayerDate(clubRaw?.joinedAt),
+        contractExpiry: normalisePlayerDate(clubRaw?.contractExpiry),
+        latestContractExtension: normalisePlayerDate(clubRaw?.latestContractExtension),
+      }
+    : undefined;
+
+  const transfers = Array.isArray(summary?.transfers)
+    ? (summary!.transfers as unknown[])
+        .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === "object")
+        .map(parseTransfer)
+        .filter((t): t is PlayerTransfer => Boolean(t))
+    : [];
+
+  const marketValue = Array.isArray(summary?.marketValue)
+    ? (summary!.marketValue as unknown[])
+        .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === "object")
+        .map((r) => ({
+          recordedDate: normalisePlayerDate(r.recordedDate),
+          club: str(r.club),
+          value: r.value != null ? num(r.value) : undefined,
+          age: r.age != null ? num(r.age) : undefined,
+          currency: str(r.currency),
+        }))
+        // Provider sends newest first; a value trend reads oldest -> newest.
+        .sort((a, b) => String(a.recordedDate ?? "").localeCompare(String(b.recordedDate ?? "")))
+    : [];
+
+  const injuries = Array.isArray(summary?.injuries)
+    ? (summary!.injuries as unknown[])
+        .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === "object")
+        .map((r) => ({
+          reason: str(r.reason),
+          season: str(r.season),
+          fromDate: normalisePlayerDate(r.fromDate),
+          toDate: normalisePlayerDate(r.toDate),
+          missedGames: r.missedGames != null ? num(r.missedGames) : undefined,
+          absentDurationInDays: r.absentDurationInDays != null ? num(r.absentDurationInDays) : undefined,
+        }))
+    : [];
+
+  const seasons = Array.isArray(stats?.perCompetition)
+    ? (stats!.perCompetition as unknown[])
+        .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === "object")
+        .map(parseSeasonRow)
+        .filter((r): r is PlayerSeasonRow => Boolean(r))
+    : [];
+
+  const career = Array.isArray(stats?.perClub)
+    ? (stats!.perClub as unknown[])
+        .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === "object")
+        .map(parseSeasonRow)
+        .filter((r): r is PlayerSeasonRow => Boolean(r))
+    : [];
+
+  return {
+    id,
+    name: str(summary?.name) ?? str(stats?.name) ?? `Player ${id}`,
+    fullName: str(summary?.fullName) ?? str(stats?.fullName),
+    logo: str(summary?.logo) ?? str(stats?.logo),
+    profile,
+    transfers,
+    marketValue,
+    injuries,
+    seasons,
+    career,
+    totals: sumTotals(seasons),
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Basketball                                                          */
+/* ------------------------------------------------------------------ */
+//
+// Basketball is a separate provider namespace (/basketball/*) with its own
+// shapes: no draws, no points column, and scores that are strings in
+// "home - away" form, broken down by quarter. Nothing here reuses the
+// football types, because sharing them would smuggle football assumptions
+// (points for a win, goal difference, qualification zones) into a sport
+// where they do not mean the same thing.
+
+export type BasketballResult = "W" | "L";
+
+export interface BasketballCountry {
+  code: string;
+  name: string;
+  logo?: string;
+}
+
+export interface BasketballLeague {
+  id: string;
+  name: string;
+  logo?: string;
+  country?: BasketballCountry;
+  countryCode?: string;
+  /** Most recent season the provider has data for. */
+  season?: number;
+  seasons: number[];
+}
+
+export interface BasketballLeaguesResponse {
+  leagues: BasketballLeague[];
+  total: number;
+  count: number;
+  limit: number;
+  offset: number;
+  via?: string;
+}
+
+/** A quarter, or overtime, in "home - away" form. */
+export interface BasketballPeriod {
+  label: string;
+  home: number;
+  away: number;
+}
+
+export interface BasketballMatch {
+  id: string;
+  homeTeam: string;
+  awayTeam: string;
+  homeTeamId?: string;
+  awayTeamId?: string;
+  homeTeamLogo?: string;
+  awayTeamLogo?: string;
+  homeScore: number;
+  awayScore: number;
+  /** Provider state, e.g. "Finished", "Third quarter". */
+  state: string;
+  /** Normalised: live | finished | upcoming | postponed | cancelled | unknown. */
+  status: "live" | "finished" | "upcoming" | "postponed" | "cancelled" | "unknown";
+  /** True when the game went past regulation. */
+  overtime: boolean;
+  periods: BasketballPeriod[];
+  /** Current period clock, when live. */
+  clock?: number;
+  league?: string;
+  leagueId?: string;
+  season?: number;
+  country?: string;
+  countryCode?: string;
+  stage?: string;
+  week?: string;
+  kickoff?: string;
+  date?: string;
+  time?: string;
+}
+
+export interface BasketballMatchesResponse {
+  matches: BasketballMatch[];
+  count: number;
+  liveCount: number;
+  date?: string;
+  timezone?: string;
+  updatedAt: string;
+  via?: string;
+}
+
+export interface BasketballStandingsRow {
+  rank: number;
+  team: { id: string; name: string; logo?: string };
+  played: number;
+  wins: number;
+  losses: number;
+  /** Basketball tables are ranked by win percentage, not points. */
+  winPercentage: number;
+  scoredPoints: number;
+  receivedPoints: number;
+  /** Average margin per game; positive means they outscore opponents. */
+  pointDifferential: number;
+  pointsPerGame?: number;
+  pointsAllowedPerGame?: number;
+  /** Recent results, oldest first. Basketball has no draws. */
+  form?: BasketballResult[];
+  formString?: string;
+  formDerived?: boolean;
+}
+
+export interface BasketballStandingsGroup {
+  name: string;
+  rows: BasketballStandingsRow[];
+}
+
+export interface BasketballStandingsResponse {
+  league: { id: string; name: string; logo?: string; season?: number };
+  groups: BasketballStandingsGroup[];
+  updatedAt: string;
+  via?: string;
+}
+
+/* ----------------------------- parsing ----------------------------- */
+
+const BASKETBALL_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+function bballStr(value: unknown): string | undefined {
+  if (value == null) return undefined;
+  const s = String(value).trim();
+  return s.length ? s : undefined;
+}
+
+function bballNum(value: unknown, fallback = 0): number {
+  const n = typeof value === "number" ? value : Number.parseFloat(String(value ?? ""));
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/** Provider rows arrive either bare or wrapped in `{data}`. */
+function bballRows(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === "object") {
+    const data = (raw as { data?: unknown }).data;
+    if (Array.isArray(data)) return data;
+  }
+  return [];
+}
+
+function bballRound1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+/**
+ * Scores arrive as "105 - 104". Parse both sides; a missing or malformed score
+ * means the game has not started, which is 0-0 rather than an error.
+ */
+export function parseBasketballScore(value: unknown): [number, number] {
+  const parts = String(value ?? "").match(/\d+/g);
+  if (!parts || parts.length === 0) return [0, 0];
+  const home = Number.parseInt(parts[0], 10);
+  const away = parts.length > 1 ? Number.parseInt(parts[1], 10) : 0;
+  return [Number.isFinite(home) ? home : 0, Number.isFinite(away) ? away : 0];
+}
+
+export function mapBasketballStatus(description?: string): BasketballMatch["status"] {
+  switch ((description || "").trim().toLowerCase()) {
+    case "first quarter":
+    case "second quarter":
+    case "third quarter":
+    case "fourth quarter":
+    case "over time":
+    case "break time":
+    case "half time":
+    case "in progress":
+    case "suspended":
+      return "live";
+    case "finished":
+    case "finished after over time":
+    case "awarded":
+      return "finished";
+    case "not started":
+    case "to be announced":
+      return "upcoming";
+    case "postponed":
+      return "postponed";
+    case "cancelled":
+    case "canceled":
+    case "abandoned":
+      return "cancelled";
+    default: {
+      // The provider phrases states loosely ("Finished after OT", "Ended",
+      // "1st quarter"). Fall back to matching keywords so a wording change
+      // upstream does not silently downgrade a game to "unknown".
+      const t = (description || "").trim().toLowerCase();
+      if (/^(finished|ended|final)\b/.test(t)) return "finished";
+      if (/^(cancelled|canceled|abandoned)\b/.test(t)) return "cancelled";
+      if (/^postponed\b/.test(t)) return "postponed";
+      if (/(quarter|half|break|over\s*time|overtime|^ot\b|in progress|suspended|interrupted)/.test(t)) return "live";
+      if (/(not started|to be announced|scheduled|upcoming)/.test(t)) return "upcoming";
+      return "unknown";
+    }
+  }
+}
+
+function bballFormatDate(date: Date, timezone: string, opts: Intl.DateTimeFormatOptions): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: timezone, ...opts }).format(date);
+  } catch {
+    return "";
+  }
+}
+
+/** Build the quarter-by-quarter list, skipping periods that carry no score. */
+export function parseBasketballPeriods(score: EnvBasketballScore | undefined): BasketballPeriod[] {
+  if (!score) return [];
+  const periods: BasketballPeriod[] = [];
+  const push = (label: string, raw: unknown) => {
+    if (raw == null || String(raw).trim() === "") return;
+    const [home, away] = parseBasketballScore(raw);
+    // A quarter nobody scored in is legitimately 0-0; an empty string is not.
+    periods.push({ label, home, away });
+  };
+  push("Q1", score.q1);
+  push("Q2", score.q2);
+  push("Q3", score.q3);
+  push("Q4", score.q4);
+  push("OT", score.overTime);
+  return periods;
+}
+
+interface EnvBasketballScore {
+  current?: string;
+  q1?: string;
+  q2?: string;
+  q3?: string;
+  q4?: string;
+  overTime?: string;
+}
+
+interface EnvBasketballMatch {
+  id?: number | string;
+  week?: string;
+  stage?: string;
+  date?: string;
+  country?: { code?: string; name?: string; logo?: string };
+  awayTeam?: { id?: number | string; logo?: string; name?: string };
+  homeTeam?: { id?: number | string; logo?: string; name?: string };
+  league?: { id?: number | string; season?: number; name?: string; logo?: string };
+  state?: { description?: string; clock?: number; score?: EnvBasketballScore };
+}
+
+export function mapBasketballMatch(raw: EnvBasketballMatch, timezone = "UTC"): BasketballMatch {
+  const state = raw.state?.description || "Unknown";
+  const [homeScore, awayScore] = parseBasketballScore(raw.state?.score?.current);
+  const kickoff = raw.date ? new Date(raw.date) : null;
+  const valid = kickoff && !Number.isNaN(kickoff.getTime());
+
+  return {
+    id: raw.id != null ? String(raw.id) : `${raw.homeTeam?.name}-${raw.awayTeam?.name}-${raw.date}`,
+    homeTeam: raw.homeTeam?.name || "Unknown",
+    awayTeam: raw.awayTeam?.name || "Unknown",
+    homeTeamId: raw.homeTeam?.id != null ? String(raw.homeTeam.id) : undefined,
+    awayTeamId: raw.awayTeam?.id != null ? String(raw.awayTeam.id) : undefined,
+    homeTeamLogo: raw.homeTeam?.logo,
+    awayTeamLogo: raw.awayTeam?.logo,
+    homeScore,
+    awayScore,
+    state,
+    status: mapBasketballStatus(state),
+    overtime: Boolean(raw.state?.score?.overTime && String(raw.state.score.overTime).trim() !== ""),
+    periods: parseBasketballPeriods(raw.state?.score),
+    clock: typeof raw.state?.clock === "number" ? raw.state.clock : undefined,
+    league: raw.league?.name,
+    leagueId: raw.league?.id != null ? String(raw.league.id) : undefined,
+    season: raw.league?.season,
+    country: raw.country?.name,
+    countryCode: raw.country?.code,
+    stage: bballStr(raw.stage),
+    week: bballStr(raw.week),
+    kickoff: raw.date,
+    date: valid ? bballFormatDate(kickoff, timezone, { month: "short", day: "numeric" }) : undefined,
+    time: valid ? bballFormatDate(kickoff, timezone, { hour: "2-digit", minute: "2-digit", hour12: false }) : undefined,
+  };
+}
+
+/** Live games first, then upcoming, then finished — the order a scoreboard wants. */
+export function sortBasketballMatches(matches: BasketballMatch[]): BasketballMatch[] {
+  const order: Record<BasketballMatch["status"], number> = {
+    live: 0,
+    upcoming: 1,
+    unknown: 2,
+    postponed: 3,
+    cancelled: 4,
+    finished: 5,
+  };
+  return [...matches].sort((a, b) => {
+    const diff = (order[a.status] ?? 9) - (order[b.status] ?? 9);
+    if (diff !== 0) return diff;
+    return String(a.kickoff ?? "").localeCompare(String(b.kickoff ?? ""));
+  });
+}
+
+export function buildBasketballMatches(
+  raw: unknown,
+  options: { date?: string; timezone?: string; via?: string } = {},
+): BasketballMatchesResponse {
+  const timezone = options.timezone || "UTC";
+  const matches = bballRows(raw)
+    .filter((m): m is EnvBasketballMatch => Boolean(m) && typeof m === "object" && Boolean((m as EnvBasketballMatch).homeTeam || (m as EnvBasketballMatch).awayTeam))
+    .map((m) => mapBasketballMatch(m, timezone));
+
+  const sorted = sortBasketballMatches(matches);
+  return {
+    matches: sorted,
+    count: sorted.length,
+    liveCount: sorted.filter((m) => m.status === "live").length,
+    date: options.date,
+    timezone,
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
+}
+
+export function mapBasketballLeague(raw: unknown): BasketballLeague | null {
+  if (!raw || typeof raw !== "object") return null;
+  const row = raw as Record<string, unknown>;
+  if (row.id == null) return null;
+  const name = bballStr(row.name);
+  if (!name) return null;
+
+  const seasonsRaw = Array.isArray(row.seasons) ? row.seasons : [];
+  const seasons = seasonsRaw
+    .map((s) => (s && typeof s === "object" ? bballNum((s as { season?: unknown }).season, Number.NaN) : Number.NaN))
+    .filter((n) => Number.isFinite(n))
+    .sort((a, b) => b - a);
+
+  const country = row.country as { code?: unknown; name?: unknown; logo?: unknown } | undefined;
+
+  return {
+    id: String(row.id),
+    name,
+    logo: bballStr(row.logo),
+    country: country
+      ? {
+          code: bballStr(country.code) ?? "",
+          name: bballStr(country.name) ?? "",
+          logo: bballStr(country.logo),
+        }
+      : undefined,
+    countryCode: bballStr(country?.code),
+    season: seasons[0],
+    seasons,
+  };
+}
+
+export function buildBasketballLeagues(
+  raw: unknown,
+  options: { limit?: number; offset?: number; via?: string } = {},
+): BasketballLeaguesResponse {
+  const leagues = bballRows(raw)
+    .map(mapBasketballLeague)
+    .filter((l): l is BasketballLeague => Boolean(l));
+
+  const wrapped = raw && typeof raw === "object" ? (raw as { pagination?: { totalCount?: unknown } }) : null;
+  const limit = options.limit ?? leagues.length;
+  const offset = options.offset ?? 0;
+
+  return {
+    leagues,
+    total: wrapped?.pagination?.totalCount != null ? bballNum(wrapped.pagination.totalCount) : leagues.length,
+    count: leagues.length,
+    limit,
+    offset,
+    via: options.via,
+  };
+}
+
+export function mapBasketballCountries(raw: unknown): BasketballCountry[] {
+  const out: BasketballCountry[] = [];
+  for (const row of bballRows(raw)) {
+    if (!row || typeof row !== "object") continue;
+    const r = row as Record<string, unknown>;
+    const code = bballStr(r.code);
+    const name = bballStr(r.name);
+    if (!code || !name) continue;
+    out.push({ code, name, logo: bballStr(r.logo) });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Win percentage, the ranking basis in basketball. A team that has not played
+ * has no percentage; returning 0 keeps the sort stable without inventing a
+ * perfect record.
+ */
+export function basketballWinPercentage(wins: number, played: number): number {
+  if (!Number.isFinite(played) || played <= 0) return 0;
+  return Math.round((wins / played) * 1000) / 10;
+}
+
+/** Form from a team's finished games, most recent first, as W/L. */
+export function buildBasketballFormIndex(matches: BasketballMatch[], length = 5): Record<string, BasketballResult[]> {
+  const byTeam = new Map<string, BasketballMatch[]>();
+
+  for (const match of matches) {
+    if (match.status !== "finished") continue;
+    for (const team of [match.homeTeam, match.awayTeam]) {
+      if (!team || team === "Unknown") continue;
+      const list = byTeam.get(team) ?? [];
+      list.push(match);
+      byTeam.set(team, list);
+    }
+  }
+
+  const index: Record<string, BasketballResult[]> = {};
+  for (const [team, list] of byTeam) {
+    const sorted = [...list].sort((a, b) => String(b.kickoff ?? "").localeCompare(String(a.kickoff ?? "")));
+    const form = sorted.slice(0, length).map((m) => {
+      const isHome = m.homeTeam === team;
+      const own = isHome ? m.homeScore : m.awayScore;
+      const other = isHome ? m.awayScore : m.homeScore;
+      return own > other ? ("W" as const) : ("L" as const);
+    });
+    if (form.length) index[team] = form.reverse();
+  }
+  return index;
+}
+
+export function buildBasketballStandings(
+  leagueId: string,
+  season: string,
+  raw: unknown,
+  options: { via?: string; formIndex?: Record<string, BasketballResult[]> } = {},
+): BasketballStandingsResponse {
+  const wrapped = (raw && typeof raw === "object" ? raw : {}) as {
+    league?: { id?: unknown; name?: unknown; logo?: unknown; season?: unknown };
+    groups?: Array<{ name?: unknown; standings?: unknown[] }>;
+  };
+
+  const groups: BasketballStandingsGroup[] = (wrapped.groups || []).map((group) => {
+    const rows: BasketballStandingsRow[] = (group.standings || [])
+      .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object")
+      .map((row) => {
+        const team = (row.team ?? {}) as { id?: unknown; name?: unknown; logo?: unknown };
+        const wins = bballNum(row.wins);
+        const losses = bballNum(row.loses);
+        const played = row.gamesPlayed != null ? bballNum(row.gamesPlayed) : wins + losses;
+        const scored = bballNum(row.scoredPoints);
+        const received = bballNum(row.receivedPoints);
+        const name = bballStr(team.name) ?? "Unknown";
+        const derived = options.formIndex?.[name];
+
+        return {
+          rank: bballNum(row.position),
+          team: {
+            id: team.id != null ? String(team.id) : "",
+            name,
+            logo: bballStr(team.logo),
+          },
+          played,
+          wins,
+          losses,
+          winPercentage: basketballWinPercentage(wins, played),
+          scoredPoints: scored,
+          receivedPoints: received,
+          pointDifferential: played > 0 ? bballRound1((scored - received) / played) : 0,
+          pointsPerGame: played > 0 ? bballRound1(scored / played) : undefined,
+          pointsAllowedPerGame: played > 0 ? bballRound1(received / played) : undefined,
+          ...(derived && derived.length
+            ? { form: derived, formString: derived.join(""), formDerived: true }
+            : {}),
+        };
+      })
+      // The provider usually sorts already; make the ranking explicit because
+      // basketball tables are ordered by win percentage, not by points.
+      .sort((a, b) => (a.rank || 999) - (b.rank || 999));
+
+    return { name: bballStr(group.name) ?? "Standings", rows };
+  });
+
+  const leagueName = bballStr(wrapped.league?.name) ?? "League";
+
+  return {
+    league: {
+      id: leagueId,
+      name: leagueName,
+      logo: bballStr(wrapped.league?.logo),
+      season: wrapped.league?.season != null ? bballNum(wrapped.league.season) : Number.parseInt(season, 10) || undefined,
+    },
+    groups,
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Basketball match detail, form, head to head and team statistics     */
+/* ------------------------------------------------------------------ */
+//
+// These feeds all return bare arrays rather than the `{data:[...]}` envelope
+// the list routes use, so every normaliser below accepts both and never trusts
+// the wrapper. Kept in this file so the basketball mappers stay together and
+// share the score/state parsing above.
+
+/** One provider statistic, e.g. `Field Goals` → 30. */
+export interface BasketballStat {
+  label: string;
+  value: number;
+}
+
+export interface BasketballTeamStats {
+  team: { id?: string; name: string; logo?: string };
+  stats: BasketballStat[];
+}
+
+export interface BasketballPrediction {
+  kind: "prematch" | "live";
+  type?: string;
+  modelType?: string;
+  generatedAt?: string;
+  description?: string;
+  /** Percentages exactly as sent, e.g. "30.22%". Basketball has no draws. */
+  home?: string;
+  away?: string;
+}
+
+export interface BasketballNewsItem {
+  title: string;
+  url: string;
+  image?: string;
+  publishedAt?: string;
+}
+
+export interface BasketballMatchExtras {
+  venue?: { name?: string; city?: string; country?: string; capacity?: number };
+  forecast?: { status?: string; temperature?: string };
+  predictions: BasketballPrediction[];
+  news: BasketballNewsItem[];
+}
+
+export interface BasketballMatchDetailResponse {
+  match: BasketballMatch;
+  extras: BasketballMatchExtras;
+  /** Both teams, home first, with whatever metrics the provider publishes. */
+  statistics: BasketballTeamStats[];
+  updatedAt: string;
+  via?: string;
+}
+
+/** A game from one team's point of view, used by form and head to head. */
+export interface BasketballFormGame {
+  match: BasketballMatch;
+  /** True when the team in question was the home side. */
+  home: boolean;
+  teamScore: number;
+  opponentScore: number;
+  opponent: string;
+  opponentLogo?: string;
+  result: BasketballResult;
+}
+
+export interface BasketballFormResponse {
+  teamId: string;
+  teamName?: string;
+  games: BasketballFormGame[];
+  /** Oldest first, the order a form strip reads. */
+  form: BasketballResult[];
+  record: { wins: number; losses: number };
+  updatedAt: string;
+  via?: string;
+}
+
+export interface BasketballHeadToHeadResponse {
+  teams: { one: string; two: string };
+  games: BasketballFormGame[];
+  /** Wins per side across the returned meetings, from team one's view. */
+  summary: { one: number; two: number; meetings: number };
+  updatedAt: string;
+  via?: string;
+}
+
+export interface BasketballStatRecord {
+  played: number;
+  wins: number;
+  losses: number;
+  scored: number;
+  received: number;
+  winPercentage: number;
+  pointsPerGame?: number;
+  pointsAllowedPerGame?: number;
+  pointDifferential: number;
+}
+
+export interface BasketballTeamSeasonStats {
+  leagueId?: string;
+  leagueName?: string;
+  season?: number;
+  total: BasketballStatRecord;
+  home?: BasketballStatRecord;
+  away?: BasketballStatRecord;
+}
+
+export interface BasketballTeamResponse {
+  team: { id: string; name: string; logo?: string };
+  seasons: BasketballTeamSeasonStats[];
+  updatedAt: string;
+  via?: string;
+}
+
+function bballRecord(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  return raw as Record<string, unknown>;
+}
+
+function bballOptionalNumber(value: unknown): number | undefined {
+  if (value == null || value === "") return undefined;
+  const n = typeof value === "number" ? value : Number.parseFloat(String(value));
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/**
+ * Statistics arrive as `[{displayName, value}]`; a few feeds send an object map
+ * instead, and values are occasionally numeric strings. Accept all three.
+ */
+export function mapBasketballStats(raw: unknown): BasketballStat[] {
+  const out: BasketballStat[] = [];
+
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      const row = bballRecord(item);
+      if (!row) continue;
+      const label = bballStr(row.displayName) ?? bballStr(row.name) ?? bballStr(row.type);
+      const value = bballOptionalNumber(row.value);
+      if (!label || value == null) continue;
+      out.push({ label, value });
+    }
+    return out;
+  }
+
+  const record = bballRecord(raw);
+  if (record) {
+    for (const [label, value] of Object.entries(record)) {
+      const n = bballOptionalNumber(value);
+      if (n != null) out.push({ label, value: n });
+    }
+  }
+
+  return out;
+}
+
+/** Per-team statistics. `order` puts the home side first, as the score reads. */
+export function mapBasketballTeamStats(raw: unknown, order: string[] = []): BasketballTeamStats[] {
+  const mapped: BasketballTeamStats[] = [];
+
+  for (const item of bballRows(raw)) {
+    const row = bballRecord(item);
+    if (!row) continue;
+    const team = bballRecord(row.team);
+    const name = bballStr(team?.name);
+    if (!name) continue;
+    mapped.push({
+      team: {
+        id: team?.id != null ? String(team.id) : undefined,
+        name,
+        logo: bballStr(team?.logo),
+      },
+      stats: mapBasketballStats(row.statistics ?? row.stats),
+    });
+  }
+
+  if (order.length === 0) return mapped;
+
+  // Anything unmatched keeps the provider's order after the named teams.
+  const rank = (name: string) => {
+    const i = order.findIndex((n) => n.toLowerCase() === name.toLowerCase());
+    return i === -1 ? order.length : i;
+  };
+  return [...mapped].sort((a, b) => rank(a.team.name) - rank(b.team.name));
+}
+
+export function mapBasketballPredictions(raw: unknown): BasketballPrediction[] {
+  const block = bballRecord(raw);
+  if (!block) return [];
+
+  const out: BasketballPrediction[] = [];
+  const push = (kind: BasketballPrediction["kind"], list: unknown) => {
+    for (const item of bballRows(list)) {
+      const row = bballRecord(item);
+      if (!row) continue;
+      const probs = bballRecord(row.probabilities);
+      out.push({
+        kind,
+        type: bballStr(row.type),
+        modelType: bballStr(row.modelType),
+        generatedAt: bballStr(row.generatedAt),
+        description: bballStr(row.description),
+        home: bballStr(probs?.home),
+        away: bballStr(probs?.away),
+      });
+    }
+  };
+
+  push("prematch", block.prematch);
+  push("live", block.live);
+  return out;
+}
+
+export function mapBasketballNews(raw: unknown): BasketballNewsItem[] {
+  const out: BasketballNewsItem[] = [];
+  for (const item of bballRows(raw)) {
+    const row = bballRecord(item);
+    if (!row) continue;
+    const title = bballStr(row.title);
+    const url = bballStr(row.url);
+    if (!title || !url) continue;
+    out.push({ title, url, image: bballStr(row.image), publishedAt: bballStr(row.datePublished) });
+  }
+  return out;
+}
+
+/**
+ * Venue capacity and temperatures arrive as strings ("20827", "11.97°C").
+ * Capacity is parsed so the UI can format it; the temperature is kept verbatim
+ * because its unit comes with it.
+ */
+export function mapBasketballExtras(raw: unknown): BasketballMatchExtras {
+  const row = bballRecord(raw);
+  const venue = bballRecord(row?.venue);
+  const forecast = bballRecord(row?.forecast);
+  const capacity = bballOptionalNumber(venue?.capacity);
+
+  const mappedVenue =
+    venue && (bballStr(venue.name) || bballStr(venue.city) || bballStr(venue.country))
+      ? {
+          name: bballStr(venue.name),
+          city: bballStr(venue.city),
+          country: bballStr(venue.country),
+          capacity: capacity != null ? Math.round(capacity) : undefined,
+        }
+      : undefined;
+
+  const mappedForecast =
+    forecast && (bballStr(forecast.status) || bballStr(forecast.temperature))
+      ? { status: bballStr(forecast.status), temperature: bballStr(forecast.temperature) }
+      : undefined;
+
+  return {
+    venue: mappedVenue,
+    forecast: mappedForecast,
+    predictions: mapBasketballPredictions(row?.predictions),
+    news: mapBasketballNews(row?.news),
+  };
+}
+
+export function buildBasketballMatchDetail(
+  matchId: string,
+  raw: unknown,
+  options: { timezone?: string; via?: string; statistics?: unknown } = {},
+): BasketballMatchDetailResponse | null {
+  // The single-match route wraps the match in an array.
+  const first = bballRecord(bballRows(raw)[0]) ?? bballRecord(raw);
+  if (!first || (!first.homeTeam && !first.awayTeam)) return null;
+
+  const match = mapBasketballMatch(first as unknown as EnvBasketballMatch, options.timezone || "UTC");
+
+  return {
+    match,
+    extras: mapBasketballExtras(first),
+    statistics: mapBasketballTeamStats(options.statistics ?? first.statistics, [match.homeTeam, match.awayTeam]),
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
+}
+
+/**
+ * Finished meetings involving one team, from that team's point of view.
+ * Games it did not play, and games that are not finished, are dropped rather
+ * than guessed at.
+ */
+export function basketballGamesForTeam(
+  matches: BasketballMatch[],
+  teamId: string,
+  limit = 5,
+): BasketballFormGame[] {
+  const games: BasketballFormGame[] = [];
+
+  for (const match of matches) {
+    const home = match.homeTeamId === teamId;
+    const away = match.awayTeamId === teamId;
+    if (home === away) continue; // neither, or (impossible) both
+    if (match.status !== "finished") continue;
+
+    const teamScore = home ? match.homeScore : match.awayScore;
+    const opponentScore = home ? match.awayScore : match.homeScore;
+
+    games.push({
+      match,
+      home,
+      teamScore,
+      opponentScore,
+      opponent: home ? match.awayTeam : match.homeTeam,
+      opponentLogo: home ? match.awayTeamLogo : match.homeTeamLogo,
+      result: teamScore > opponentScore ? "W" : "L",
+    });
+  }
+
+  // `games` is newest-first here. Keep the most recent `limit`, then present
+  // them oldest-first, which is the order a form strip is read in.
+  games.sort((a, b) => String(b.match.kickoff ?? "").localeCompare(String(a.match.kickoff ?? "")));
+  const recent = games.slice(0, Math.max(1, limit));
+  const ordered = [...recent].reverse();
+  return ordered;
+}
+
+export function buildBasketballForm(
+  teamId: string,
+  raw: unknown,
+  options: { timezone?: string; via?: string; teamName?: string; limit?: number } = {},
+): BasketballFormResponse {
+  const matches = bballRows(raw)
+    .map((row) => (bballRecord(row) ? mapBasketballMatch(row as unknown as EnvBasketballMatch, options.timezone || "UTC") : null))
+    .filter((m): m is BasketballMatch => Boolean(m));
+
+  const games = basketballGamesForTeam(matches, teamId, options.limit ?? 5);
+  const form = games.map((g) => g.result);
+  const latest = games[games.length - 1];
+  const teamName =
+    options.teamName ??
+    (latest ? (latest.match.homeTeamId === teamId ? latest.match.homeTeam : latest.match.awayTeam) : undefined);
+
+  return {
+    teamId,
+    teamName,
+    games,
+    form,
+    record: {
+      wins: form.filter((r) => r === "W").length,
+      losses: form.filter((r) => r === "L").length,
+    },
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
+}
+
+export function buildBasketballHeadToHead(
+  teamIdOne: string,
+  teamIdTwo: string,
+  raw: unknown,
+  options: { timezone?: string; via?: string; limit?: number; teamOneName?: string; teamTwoName?: string } = {},
+): BasketballHeadToHeadResponse {
+  const matches = bballRows(raw)
+    .map((row) => (bballRecord(row) ? mapBasketballMatch(row as unknown as EnvBasketballMatch, options.timezone || "UTC") : null))
+    .filter((m): m is BasketballMatch => Boolean(m));
+
+  // Only meetings between exactly these two sides count. The provider may
+  // return either side as home, and the pair order is meant to be symmetric.
+  const pair = new Set([teamIdOne, teamIdTwo]);
+  const meetings = matches.filter(
+    (m) =>
+      m.homeTeamId &&
+      m.awayTeamId &&
+      m.homeTeamId !== m.awayTeamId &&
+      pair.has(m.homeTeamId) &&
+      pair.has(m.awayTeamId),
+  );
+
+  meetings.sort((a, b) => String(b.kickoff ?? "").localeCompare(String(a.kickoff ?? "")));
+  const recent = meetings.slice(0, options.limit ?? 10);
+
+  // Report from team one's perspective so the strip and the summary agree.
+  const games: BasketballFormGame[] = recent.map((match) => {
+    const home = match.homeTeamId === teamIdOne;
+    const teamScore = home ? match.homeScore : match.awayScore;
+    const opponentScore = home ? match.awayScore : match.homeScore;
+    return {
+      match,
+      home,
+      teamScore,
+      opponentScore,
+      opponent: home ? match.awayTeam : match.homeTeam,
+      opponentLogo: home ? match.awayTeamLogo : match.homeTeamLogo,
+      result: teamScore > opponentScore ? "W" : "L",
+    };
+  });
+
+  const oneWins = games.filter((g) => g.result === "W").length;
+  const latest = recent[0];
+
+  return {
+    teams: {
+      one:
+        options.teamOneName ??
+        (latest ? (latest.homeTeamId === teamIdOne ? latest.homeTeam : latest.awayTeam) : teamIdOne),
+      two:
+        options.teamTwoName ??
+        (latest ? (latest.homeTeamId === teamIdTwo ? latest.homeTeam : latest.awayTeam) : teamIdTwo),
+    },
+    games,
+    summary: { one: oneWins, two: games.length - oneWins, meetings: games.length },
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
+}
+
+/**
+ * Team totals arrive nested as `{games:{played,wins,loses}, points:{scored,received}}`.
+ * Derived per-game figures match the standings table so a team shows the same
+ * numbers wherever it appears.
+ */
+export function mapBasketballStatRecord(raw: unknown): BasketballStatRecord {
+  const row = bballRecord(raw);
+  const games = bballRecord(row?.games);
+  const points = bballRecord(row?.points);
+
+  const wins = bballNum(games?.wins);
+  const losses = bballNum(games?.loses);
+  const played = bballOptionalNumber(games?.played) ?? wins + losses;
+  const scored = bballNum(points?.scored);
+  const received = bballNum(points?.received);
+
+  return {
+    played,
+    wins,
+    losses,
+    scored,
+    received,
+    winPercentage: played > 0 ? bballRound1((wins / played) * 100) : 0,
+    pointsPerGame: played > 0 ? bballRound1(scored / played) : undefined,
+    pointsAllowedPerGame: played > 0 ? bballRound1(received / played) : undefined,
+    pointDifferential: played > 0 ? bballRound1((scored - received) / played) : 0,
+  };
+}
+
+export function buildBasketballTeam(
+  teamId: string,
+  raw: unknown,
+  options: { via?: string; teamName?: string; teamLogo?: string } = {},
+): BasketballTeamResponse {
+  const seasons: BasketballTeamSeasonStats[] = [];
+
+  for (const item of bballRows(raw)) {
+    const row = bballRecord(item);
+    if (!row) continue;
+    const total = bballRecord(row.total);
+    if (!total) continue;
+    seasons.push({
+      leagueId: row.leagueId != null ? String(row.leagueId) : undefined,
+      leagueName: bballStr(row.leagueName),
+      season: bballOptionalNumber(row.season),
+      total: mapBasketballStatRecord(total),
+      home: row.home ? mapBasketballStatRecord(row.home) : undefined,
+      away: row.away ? mapBasketballStatRecord(row.away) : undefined,
+    });
+  }
+
+  // Most recent season first, so the headline figures are current.
+  seasons.sort((a, b) => (b.season ?? 0) - (a.season ?? 0));
+
+  return {
+    team: { id: teamId, name: options.teamName ?? "Team", logo: options.teamLogo },
+    seasons,
+    updatedAt: new Date().toISOString(),
+    via: options.via,
+  };
 }

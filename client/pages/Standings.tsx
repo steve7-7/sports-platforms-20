@@ -79,7 +79,14 @@ export default function Standings() {
     if (leaguesQuery.data) setLeagues(leaguesQuery.data);
   }, [leaguesQuery.data]);
 
-  const defaultLeagueId = leagues[0]?.id || '';
+  // The provider lists competitions alphabetically by country, which puts the
+  // World Cup first — a tournament with no table for most seasons. Opening on
+  // it would show an empty page, so prefer a domestic division by name.
+  const defaultLeagueId = useMemo(() => {
+    const preferred = /^(premier league|la liga|serie a|bundesliga|ligue 1|eredivisie|primeira liga)$/i;
+    const domestic = leagues.find((l) => preferred.test(l.name.trim()));
+    return domestic?.id || leagues[0]?.id || '';
+  }, [leagues]);
   const leagueId = searchParams.get('leagueId') || defaultLeagueId;
   const selectedLeague = leagues.find(l => l.id === leagueId);
   const season = selectedLeague?.season;
@@ -324,11 +331,19 @@ export default function Standings() {
 
         {!standingsQuery.isLoading && !standingsQuery.isError && standings.length === 0 && (
           <div className="text-center py-12 text-gray-400">
-            <p>
-              {season
-                ? 'No standings data available for this league and season'
-                : 'Select a league to load its standings'}
-            </p>
+            {season ? (
+              <>
+                <p className="text-gray-300">
+                  {selectedLeague?.name ?? 'This competition'} has no league table for {season}.
+                </p>
+                <p className="text-sm mt-2 max-w-xl mx-auto">
+                  Cup and international competitions usually publish group tables only while the tournament is
+                  running. Pick a domestic league from the selector above for a full season table.
+                </p>
+              </>
+            ) : (
+              <p>Select a league to load its standings</p>
+            )}
           </div>
         )}
       </main>
