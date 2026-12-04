@@ -7,6 +7,7 @@ import {
   useBasketballMatches,
   useBasketballStandings,
 } from '@/hooks/useBasketball';
+import SnapshotBadge from '@/components/SnapshotBadge';
 
 /* ------------------------------ helpers ------------------------------ */
 
@@ -283,7 +284,7 @@ export default function Basketball() {
     setSeason(null);
   };
 
-  const { matches, liveCount, loading, error, rateLimited, source, updatedAt } = matchesState;
+  const { matches, liveCount, loading, error, rateLimited, source, snapshot, updatedAt } = matchesState;
 
   return (
     <div className="min-h-screen bg-[#0a1128] text-white">
@@ -382,7 +383,8 @@ export default function Basketball() {
 
         <p className="text-[11px] text-gray-500 mb-4">
           {prettyDate(date)} · times shown in {matchesState.timezone || 'your timezone'}
-          {source && <span className="ml-2 text-gray-600">via {source}</span>}
+          {source && source !== 'snapshot' && <span className="ml-2 text-gray-600">via {source}</span>}
+          <SnapshotBadge source={source} info={snapshot} className="ml-2 align-middle" />
           {updatedAt && <span className="ml-2 text-gray-600">updated {new Date(updatedAt).toLocaleTimeString()}</span>}
         </p>
 

@@ -1,14 +1,14 @@
+# Deployment is handled by GitHub Actions (see .github/workflows/deploy-pages.yml).
+# This file only remains as a fallback so the SPA still resolves if the site is
+# ever hosted statically elsewhere. There is no serverless function: the browser
+# talks to the Supabase edge functions directly.
+
 [build]
 command = "npm run build:client"
-functions = "netlify/functions"
 publish = "dist/spa"
 
-
-[functions]
-external_node_modules = ["express"]
-node_bundler = "esbuild"
+# Static hosting has no rewrites, so every deep link needs the app shell.
 [[redirects]]
-force = true
-from = "/api/*"
+from = "/*"
+to = "/index.html"
 status = 200
-to = "/.netlify/functions/api/:splat"

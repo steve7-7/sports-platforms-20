@@ -45,26 +45,39 @@ async function resolveTeams(matchId: string): Promise<{
   homeTeamId?: string;
   awayTeamId?: string;
 }> {
-  const snapshot =
-    (await fetchFromRelaySnapshot<unknown>(`statistics-${matchId}`)) ||
-    (await fetchFromGithubSnapshot<unknown>(`statistics-${matchId}`));
-  const sides = extractStatisticsSides(snapshot);
-  if (sides.length) {
-    return {
-      homeTeam: sides[0]?.team?.name,
-      awayTeam: sides[1]?.team?.name,
-      homeTeamId: sides[0]?.team?.id != null ? String(sides[0].team.id) : undefined,
-      awayTeamId: sides[1]?.team?.id != null ? String(sides[1].team.id) : undefined,
-    };
+  const fromSides = (sides: ReturnType<typeof extractStatisticsSides>) =>
+    sides.length
+      ? {
+          homeTeam: sides[0]?.team?.name,
+          awayTeam: sides[1]?.team?.name,
+          homeTeamId: sides[0]?.team?.id != null ? String(sides[0].team.id) : undefined,
+          awayTeamId: sides[1]?.team?.id != null ? String(sides[1].team.id) : undefined,
+        }
+      : null;
+
+  // Live first: while the key is answering, momentum must be built from the
+  // current team identities, not from whatever the last capture recorded.
+  const direct = await highlightlyFetch<unknown>(`/football/statistics/${matchId}`, {
+    revalidateSeconds: 300,
+  });
+  if (direct.ok) {
+    const live = fromSides(extractStatisticsSides(direct.data));
+    if (live) return live;
   }
+
+  // Provider unreachable or rate limited: the snapshot is the last resort.
+  for (const via of ["relay-snapshot", "github-snapshot"] as const) {
+    const snapshot =
+      via === "relay-snapshot"
+        ? await fetchFromRelaySnapshot<unknown>(`statistics-${matchId}`)
+        : await fetchFromGithubSnapshot<unknown>(`statistics-${matchId}`);
+    const resolved = fromSides(extractStatisticsSides(snapshot));
+    if (resolved) return resolved;
+  }
+
   return {};
 }
 
-/**
- * Recent results for one team: provider, then relay, then snapshot.
- * `last-five-games` is not exposed through sports-match, so the relay leg uses
- * the dedicated momentum function if it is configured.
- */
 async function loadRecent(teamId: string): Promise<RecentResult[]> {
   const cached = formCache.get(teamId);
   if (cached) return cached;
@@ -72,22 +85,21 @@ async function loadRecent(teamId: string): Promise<RecentResult[]> {
   const direct = await highlightlyFetch<unknown>(`/football/last-five-games?teamId=${teamId}`, {
     revalidateSeconds: 900,
   });
-  if (direct.ok && direct.data) {
+  if (direct.ok) {
+    // A working provider decides, even when it reports no recent games.
     const parsed = parseRecentResults(direct.data);
     if (parsed.length) {
       formCache.set(teamId, parsed);
       void mirror(`last-five-${teamId}`, direct.data);
-      return parsed;
     }
+    return parsed;
   }
 
   const relay = await fetchViaRelay<unknown>("last-five-games", { teamId });
   if (relay?.data) {
     const parsed = parseRecentResults(relay.data);
-    if (parsed.length) {
-      formCache.set(teamId, parsed);
-      return parsed;
-    }
+    if (parsed.length) formCache.set(teamId, parsed);
+    return parsed;
   }
 
   for (const via of ["relay-snapshot", "github-snapshot"] as const) {
@@ -113,22 +125,20 @@ async function loadHeadToHead(homeId: string, awayId: string): Promise<RecentRes
     `/football/head-2-head?teamIdOne=${homeId}&teamIdTwo=${awayId}`,
     { revalidateSeconds: 900 },
   );
-  if (direct.ok && direct.data) {
+  if (direct.ok) {
     const parsed = parseRecentResults(direct.data);
     if (parsed.length) {
       h2hCache.set(key, parsed);
       void mirror(`h2h-${key}`, direct.data);
-      return parsed;
     }
+    return parsed;
   }
 
   const relay = await fetchViaRelay<unknown>("head-2-head", { teamIdOne: homeId, teamIdTwo: awayId });
   if (relay?.data) {
     const parsed = parseRecentResults(relay.data);
-    if (parsed.length) {
-      h2hCache.set(key, parsed);
-      return parsed;
-    }
+    if (parsed.length) h2hCache.set(key, parsed);
+    return parsed;
   }
 
   for (const via of ["relay-snapshot", "github-snapshot"] as const) {
@@ -145,8 +155,18 @@ async function loadHeadToHead(homeId: string, awayId: string): Promise<RecentRes
   return [];
 }
 
-/** Live statistics rows, reusing the statistics chain's snapshots. */
+/** Live statistics rows, falling back to the statistics chain's snapshots. */
 async function loadStatRows(matchId: string) {
+  const direct = await highlightlyFetch<unknown>(`/football/statistics/${matchId}`, {
+    revalidateSeconds: 300,
+  });
+  if (direct.ok) {
+    // The provider answered; an empty statistics set is its answer, not a
+    // reason to substitute an older capture.
+    const rows = buildMatchStatistics(matchId, direct.data, { via: "provider" })?.rows ?? [];
+    if (rows.length) void mirror(`statistics-${matchId}`, direct.data);
+    return rows;
+  }
   const snapshot =
     (await fetchFromRelaySnapshot<unknown>(`statistics-${matchId}`)) ||
     (await fetchFromGithubSnapshot<unknown>(`statistics-${matchId}`));

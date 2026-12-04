@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { LiveMatch } from '@shared/sports-core';
-import { fetchLiveMatches, type DataSource } from '@/lib/sports-api';
+import { fetchLiveMatches, snapshotInfo, type DataSource, type SnapshotInfo } from '@/lib/sports-api';
 
 export type Match = LiveMatch;
 
@@ -23,6 +23,7 @@ export function useLiveMatches(options: UseLiveMatchesOptions | number = {}) {
   const [error, setError] = useState<string | null>(null);
   const [liveCount, setLiveCount] = useState(0);
   const [source, setSource] = useState<DataSource | null>(null);
+  const [snapshot, setSnapshot] = useState<SnapshotInfo | null>(null);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
 
   const fetchMatches = async (isInitial = false) => {
@@ -32,6 +33,7 @@ export function useLiveMatches(options: UseLiveMatchesOptions | number = {}) {
       setMatches(payload.matches);
       setLiveCount(payload.liveCount ?? 0);
       setSource(payload.source_);
+      setSnapshot(snapshotInfo(payload) ?? null);
       setUpdatedAt(payload.updatedAt);
       setError(null);
     } catch (err) {
@@ -48,5 +50,5 @@ export function useLiveMatches(options: UseLiveMatchesOptions | number = {}) {
     return () => clearInterval(interval);
   }, [refreshInterval, timezone, includeUpcoming]);
 
-  return { matches, loading, error, liveCount, source, updatedAt, refetch: fetchMatches };
+  return { matches, loading, error, liveCount, source, snapshot, updatedAt, refetch: fetchMatches };
 }

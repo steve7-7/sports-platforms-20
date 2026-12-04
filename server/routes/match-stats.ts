@@ -94,15 +94,35 @@ async function resolveSideNames(matchId: string): Promise<FixtureNames> {
  * away by the provider, so position is a safe fallback when ids are absent.
  */
 async function namesFromStatistics(matchId: string): Promise<FixtureNames> {
+  const fromSides = (payload: unknown): FixtureNames => {
+    const sides = extractStatisticsSides(payload);
+    if (!sides.length) return {};
+    return {
+      home: sides[0]?.team?.name,
+      away: sides[1]?.team?.name || sides[0]?.team?.name,
+    };
+  };
+
+  // Live statistics first: a snapshot exists only to cover a failed call, so it
+  // must not decide the labels while the provider is answering.
+  const direct = await highlightlyFetch<unknown>(`/football/statistics/${matchId}`, {
+    revalidateSeconds: 300,
+  });
+  if (direct.ok) {
+    const live = fromSides(direct.data);
+    if (live.home || live.away) return live;
+  }
+
+  const relay = await fetchViaRelay<unknown>("statistics", { matchId });
+  if (relay?.data) {
+    const relayed = fromSides(relay.data);
+    if (relayed.home || relayed.away) return relayed;
+  }
+
   const snapshot =
     (await fetchFromRelaySnapshot<unknown>(`statistics-${matchId}`)) ||
     (await fetchFromGithubSnapshot<unknown>(`statistics-${matchId}`));
-  const sides = extractStatisticsSides(snapshot);
-  if (!sides.length) return {};
-  return {
-    home: sides[0]?.team?.name,
-    away: sides[1]?.team?.name || sides[0]?.team?.name,
-  };
+  return fromSides(snapshot);
 }
 
 /**
@@ -167,14 +187,17 @@ export const getMatchStatisticsHandler: RequestHandler = async (req, res) => {
   const direct = await highlightlyFetch<unknown>(`/football/statistics/${matchId}`, {
     revalidateSeconds: 300,
   });
-  if (direct.ok && direct.data) {
+  if (direct.ok) {
+    // The provider answered. A match with no published statistics is a real
+    // answer, not a cue to serve an older capture.
     const names = await resolveSideNames(matchId);
     const payload = buildMatchStatistics(matchId, direct.data, { via: "server", ...sideNameOptions(names) });
-    if (payload?.rows.length) {
+    if (payload) {
       statsCache.set(cacheKey, payload);
       void mirror(`statistics-${matchId}`, direct.data);
       return res.json(payload);
     }
+    failures.push(`The provider has no readable statistics for match ${matchId}`);
   } else {
     failures.push(describeUpstreamFailure(direct).error);
   }
@@ -192,8 +215,9 @@ export const getMatchStatisticsHandler: RequestHandler = async (req, res) => {
       statsCache.set(cacheKey, normalised);
       return res.json(normalised);
     }
+    // Same rule for the relay: its answer stands, empty or not.
     const payload = buildMatchStatistics(matchId, relay.data, { via: "relay", ...sideNameOptions(await resolveSideNames(matchId)) });
-    if (payload?.rows.length) {
+    if (payload) {
       statsCache.set(cacheKey, payload);
       return res.json(payload);
     }
