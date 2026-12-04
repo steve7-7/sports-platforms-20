@@ -53,3 +53,16 @@ const App = () => (
 );
 
 createRoot(document.getElementById("root")!).render(<App />);
+
+/**
+ * Drop the crawler-visible header the NFL build step injects into
+ * `dist/spa/nfl/index.html`.
+ *
+ * That document ships an <h1> and the competition list inside
+ * `<div id="ssr-nfl">` so a crawler that does not run JavaScript still sees
+ * what the page is about. React only owns `#root`, so without this the block
+ * would linger above the app once it mounts. The page states the same words
+ * in its own header, so removing it is not a content change — it just stops
+ * the two from being shown at once.
+ */
+document.getElementById("ssr-nfl")?.remove();

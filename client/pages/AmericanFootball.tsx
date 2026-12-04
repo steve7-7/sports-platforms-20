@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { AmericanFootballMatch, AmericanFootballStandingsRow } from '@shared/sports-core';
+import { NFL_LEAGUES, findNflLeague, type NflLeague } from '@shared/nfl-leagues';
 import { useAmericanFootballMatches, useAmericanFootballStandings } from '@/hooks/useAmericanFootball';
 import SnapshotBadge from '@/components/SnapshotBadge';
 
@@ -279,29 +280,131 @@ function Notice({ title, detail }: { title: string; detail?: string }) {
   );
 }
 
+/**
+ * How to tell whether a match belongs to the chosen competition.
+ *
+ * The provider gives /matches no phase or conference filter — only `league`
+ * (NFL vs NCAA). So the narrowing happens here, on the fields that do exist:
+ * `league` for the pro/college split and `round` for the phase wording
+ * ("Regular Season - 32", "Super Bowl", "SEC").
+ *
+ * The rule is inclusive on purpose. A match whose round does not match any
+ * pattern stays visible, because hiding a real game is worse than showing one
+ * that belongs to a neighbouring phase.
+ */
+function competitionMatches(league: NflLeague): (m: AmericanFootballMatch) => boolean {
+  const round = (m: AmericanFootballMatch) => `${m.round ?? ''} ${m.league ?? ''} ${m.leagueType ?? ''}`;
+
+  if (league.leagueType === 'NCAA') {
+    // College: `round`/`stage` name the conference or the postseason round.
+    const words = [league.short, league.name, league.upstream]
+      .flatMap((w) => w.split(/\s*[-–]\s*|\s+/))
+      .map((w) => w.toLowerCase())
+      .filter((w) => w.length > 2 && !['conference', 'the', 'games'].includes(w));
+    return (m) => {
+      const hay = round(m).toLowerCase();
+      return words.some((w) => hay.includes(w)) || /bowl|playoff|cfp/i.test(hay);
+    };
+  }
+
+  // Pro: match on the phase wording. Preseason and the regular season both
+  // arrive as "Regular Season - N", so they are separated by the season phase
+  // the provider encodes in the round string.
+  switch (league.id) {
+    case 'nfl-preseason':
+      return (m) => /pre[- ]?season|hall of fame/i.test(round(m));
+    case 'nfl-playoffs':
+      return (m) => /playoff|wild card|divisional|championship/i.test(round(m));
+    case 'super-bowl':
+      return (m) => /super bowl/i.test(round(m));
+    case 'nfl-pro-bowl':
+      return (m) => /pro bowl/i.test(round(m));
+    case 'nfl-draft':
+      return (m) => /draft/i.test(round(m));
+    case 'nfl-regular-season':
+      return (m) => !/pre[- ]?season|playoff|super bowl|pro bowl|draft|wild card|divisional/i.test(round(m));
+    default:
+      return () => true;
+  }
+}
+
 const selectClass =
   'bg-[#0f172e] border border-[#1e2940] rounded-lg px-3 py-2 text-sm text-gray-200 hover:border-[#2e3a50] focus:border-[#00ff88] focus:outline-none max-w-[16rem]';
 
-/** NFL and college football — the provider covers both under one namespace. */
-const LEAGUE_TYPES = [
-  { value: 'NFL', label: 'NFL' },
-  { value: 'NCAA', label: 'NCAA FBS' },
-];
+/** Competitions grouped for the picker, in the order the provider lists them. */
+const PHASE_LABELS: Record<NflLeague['phase'], string> = {
+  season: 'NFL season',
+  event: 'NFL events',
+  conference: 'NCAA conferences',
+  postseason: 'NCAA postseason',
+  division: 'NFL divisions',
+};
+
+const PHASE_ORDER: NflLeague['phase'][] = ['season', 'event', 'conference', 'postseason', 'division'];
+
+function leagueLabel(league: NflLeague | null): string {
+  if (!league) return 'All competitions';
+  return league.name;
+}
 
 export default function AmericanFootball() {
   const today = useMemo(() => isoDate(new Date()), []);
   const [date, setDate] = useState(today);
-  // Default to the NFL: the page is called NFL and college games would otherwise
-  // bury pro fixtures on a Saturday.
-  const [leagueType, setLeagueType] = useState('NFL');
+  // Default to NFL Regular Season: the page is called NFL, and leaving the
+  // picker on "all" would bury pro fixtures under a Saturday of college games.
+  const [competitionId, setCompetitionId] = useState<string>('nfl-regular-season');
   const [tab, setTab] = useState<'scores' | 'standings'>('scores');
+
+  const competition = useMemo(() => findNflLeague(competitionId), [competitionId]);
+  // The provider only filters by league type on /matches, so the scoreboard is
+  // fetched for the whole league and narrowed to the chosen competition below.
+  const leagueType = competition?.leagueType ?? 'NFL';
 
   const matchesState = useAmericanFootballMatches({ date, leagueType });
   const standingsState = useAmericanFootballStandings(
-    tab === 'standings' ? leagueType : null,
+    tab === 'standings' && competition ? competition.leagueType : null,
   );
 
-  const { matches, liveCount, loading, error, rateLimited, source, snapshot, updatedAt } = matchesState;
+  /**
+   * A competition narrows the scoreboard by the provider's `round`/
+   * `league`/`stage` wording, because /matches has no phase filter. Coverage
+   * is deliberately generous: a round string we do not recognise stays visible
+   * rather than silently disappearing.
+   */
+  const visibleMatches = useMemo(() => {
+    if (!competition) return matchesState.matches;
+    const needle = competitionMatches(competition);
+    return matchesState.matches.filter((m) => needle(m));
+  }, [competition, matchesState.matches]);
+
+  /**
+   * Standings come back one block per conference/division. When a specific
+   * competition is chosen, show only the blocks that belong to it: the
+   * provider has no `leagueName`-only filter that survives every phase, so
+   * narrowing here is what makes the picker meaningful on this tab.
+   */
+  const standingsGroups = useMemo(() => {
+    const groups = standingsState.groups;
+    if (!competition) return groups;
+    if (competition.leagueType === 'NFL' && competition.phase === 'season') {
+      // Regular season / playoffs / Super Bowl all read from the conference
+      // tables, so every block is relevant.
+      return groups;
+    }
+    const wanted = [competition.upstream, competition.short, competition.name]
+      .map((w) => w.toLowerCase())
+      .filter(Boolean);
+    const filtered = groups.filter((g) => {
+      const name = g.name.toLowerCase();
+      return wanted.some((w) => name.includes(w));
+    });
+    // If nothing matched, show everything rather than an empty page: the
+    // provider's block names change between seasons.
+    return filtered.length > 0 ? filtered : groups;
+  }, [competition, standingsState.groups]);
+
+  const { liveCount, loading, error, rateLimited, source, snapshot, updatedAt } = matchesState;
+  const matches = visibleMatches;
 
   return (
     <div className="min-h-screen bg-[#0a1128] text-white">
@@ -314,7 +417,8 @@ export default function AmericanFootball() {
             <div>
               <h1 className="text-4xl font-black">NFL</h1>
               <p className="text-gray-400 text-sm mt-1">
-                Live scores with quarter and overtime breakdowns, plus conference and division tables
+                Live NFL and college football scores, quarter and overtime breakdowns, and
+                conference and division standings
               </p>
             </div>
             {liveCount > 0 && (
@@ -365,16 +469,24 @@ export default function AmericanFootball() {
           </div>
 
           <select
-            value={leagueType}
-            onChange={(e) => setLeagueType(e.target.value)}
+            value={competitionId}
+            onChange={(e) => setCompetitionId(e.target.value)}
             className={selectClass}
-            aria-label="League"
+            aria-label="Competition"
           >
-            {LEAGUE_TYPES.map((l) => (
-              <option key={l.value} value={l.value}>
-                {l.label}
-              </option>
-            ))}
+            {PHASE_ORDER.map((phase) => {
+              const group = NFL_LEAGUES.filter((l) => l.phase === phase);
+              if (group.length === 0) return null;
+              return (
+                <optgroup key={phase} label={PHASE_LABELS[phase]}>
+                  {group.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
           </select>
         </div>
 
@@ -426,8 +538,12 @@ export default function AmericanFootball() {
 
             {!loading && !error && matches.length === 0 && (
               <Notice
-                title={`No ${leagueType === 'NFL' ? 'NFL' : 'college football'} games on ${prettyDate(date)}`}
-                detail="The NFL plays mostly Sunday, Monday and Thursday. Pick another date to see results."
+                title={`No ${leagueLabel(competition)} games on ${prettyDate(date)}`}
+                detail={
+                  competition?.leagueType === 'NCAA'
+                    ? 'College football plays mostly on Saturdays. Pick another date, or another competition.'
+                    : 'The NFL plays mostly Sunday, Monday and Thursday. Pick another date to see results.'
+                }
               />
             )}
 
@@ -465,7 +581,7 @@ export default function AmericanFootball() {
 
             {!standingsState.loading &&
               !standingsState.error &&
-              standingsState.groups.map((group) => (
+              standingsGroups.map((group) => (
                 <section key={group.name} className="bg-[#0f172e] border border-[#1e2940] rounded-xl p-4 mb-4">
                   <header className="flex items-center justify-between mb-2">
                     <h2 className="text-sm font-semibold text-gray-200">{group.name}</h2>
@@ -484,6 +600,40 @@ export default function AmericanFootball() {
           </>
         )}
       </main>
+
+      {/*
+        Every competition the page covers, stated in visible text.
+        The head tags and structured data list these too; repeating them here
+        means the words a crawler reads are words a visitor can actually see,
+        which is what separates real coverage from keyword stuffing.
+      */}
+      <footer className="max-w-5xl mx-auto px-4 pb-10">
+        <section className="border-t border-[#1e2940] pt-6">
+          <h2 className="text-sm font-semibold text-gray-200 mb-3">
+            Football competitions covered
+          </h2>
+          <ul className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3 text-[12px] text-gray-400">
+            {NFL_LEAGUES.map((l) => (
+              <li key={l.id}>
+                <button
+                  type="button"
+                  onClick={() => setCompetitionId(l.id)}
+                  className={`text-left transition hover:text-[#00ff88] ${
+                    l.id === competitionId ? 'text-[#00ff88]' : ''
+                  }`}
+                >
+                  {l.name}
+                  <span className="text-gray-600"> · {l.short}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="text-[10px] text-gray-600 mt-4">
+            NFL regular season, playoffs, Super Bowl, preseason, Pro Bowl and Draft, plus NCAA FBS
+            conference and postseason coverage. Scores refresh about once a minute.
+          </p>
+        </section>
+      </footer>
     </div>
   );
 }
