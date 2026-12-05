@@ -1,7 +1,8 @@
 name: Minimal probe
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [scratch-probe]
 
 permissions:
   contents: write
