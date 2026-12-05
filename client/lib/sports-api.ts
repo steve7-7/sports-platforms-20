@@ -125,6 +125,28 @@ export function newsRelayUrl(feedId: string, params: Record<string, string> = {}
 }
 
 /**
+ * The full-catalogue edge function: all 17 sports, every league ESPN publishes.
+ *
+ * Kept separate from the football scoreboard function because a full sweep is
+ * a different cost profile (hundreds of upstream calls, server-side caches)
+ * and must never slow down the football chain that already works.
+ */
+export function espnCatalogueRelayUrl(
+  params: { sport?: string; league?: string; all?: boolean; catalogue?: boolean; refresh?: boolean } = {},
+): string | null {
+  const base = env.VITE_SUPABASE_URL?.replace(/\/+$/, '');
+  const fn = env.VITE_SUPABASE_ESPN_CATALOGUE_RELAY || 'sports-espn-catalogue';
+  if (!base) return null;
+  const search = new URLSearchParams();
+  if (params.catalogue) search.set('catalogue', '1');
+  if (params.all) search.set('all', '1');
+  if (params.sport) search.set('sport', params.sport);
+  if (params.league) search.set('league', params.league);
+  if (params.refresh) search.set('refresh', '1');
+  return `${base}/functions/v1/${fn}?${search.toString()}`;
+}
+
+/**
  * ESPN scoreboards have their own edge function: a different upstream, no API
  * key, and separate caching. Sharing the Highlightly relay's `path` parameter
  * would send ESPN-derived paths to a function that only understands provider
@@ -471,6 +493,88 @@ function todayUtc(): string {
  * Returns [] rather than throwing: a missing supplement must never turn a
  * working page into an error.
  */
+/**
+ * Fetch ESPN's full catalogue: every league across all 17 sports.
+ *
+ * The heavy lifting is server-side (the edge function holds the league list and
+ * per-league caches, and only rechecks a league with no fixtures every ten
+ * minutes). From the browser this is one request.
+ *
+ * Returns `[]` on any failure: this is an additive source and must never be
+ * able to break the chain that already works.
+ */
+export async function fetchEspnCatalogueMatches(
+  params: { sport?: string; date?: string } = {},
+): Promise<import('@shared/sports-core').LiveMatch[]> {
+  const mapper = await import('@shared/espn-matches');
+  const query = params.date ? { dates: params.date.replace(/-/g, '') } : undefined;
+
+  const attempts: string[] = [];
+  const relay = espnCatalogueRelayUrl({ sport: params.sport });
+  if (relay) attempts.push(relay);
+  // Dev: the Express route mirrors the same handler.
+  attempts.push(
+    `/api/espn/catalogue${params.sport ? `?sport=${encodeURIComponent(params.sport)}` : ''}`,
+  );
+
+  for (const url of attempts) {
+    try {
+      const res = await fetchJson(url, RELAY_TIMEOUT_MS, relayHeaders());
+      if (!res.ok) continue;
+      const payload = res.data?.payload ?? res.data;
+      // The function already returns mapped LiveMatch rows. Re-mapping would
+      // drop fields it computed (league names, clock), so pass through when the
+      // shape is already ours and only map raw ESPN envelopes.
+      if (Array.isArray(payload?.matches) && payload.matches.every(isLiveMatchShaped)) {
+        return payload.matches as import('@shared/sports-core').LiveMatch[];
+      }
+      if (Array.isArray(payload?.events)) {
+        return mapper.mapEspnScoreboard(payload, {}).matches;
+      }
+    } catch {
+      /* try the next transport */
+    }
+  }
+  return [];
+}
+
+/** Does this already look like one of our `LiveMatch` rows? */
+function isLiveMatchShaped(row: any): boolean {
+  return Boolean(row) && typeof row.homeTeam === 'string' && typeof row.status === 'string';
+}
+
+/** The league list itself: every sport and league ESPN publishes. */
+export async function fetchEspnCatalogue(): Promise<{
+  leagues: import('@shared/espn-catalogue').EspnLeagueRef[];
+  sports: import('@shared/espn-catalogue').EspnSport[];
+  failed?: string[];
+} | null> {
+  const attempts: string[] = [];
+  const relay = espnCatalogueRelayUrl({ catalogue: true });
+  if (relay) attempts.push(relay);
+  attempts.push('/api/espn/catalogue?list=1');
+
+  for (const url of attempts) {
+    try {
+      const res = await fetchJson(url, RELAY_TIMEOUT_MS, relayHeaders());
+      if (!res.ok) continue;
+      const payload = res.data?.payload ?? res.data;
+      if (Array.isArray(payload?.leagues)) {
+        return {
+          leagues: payload.leagues,
+          sports: payload.sports ?? (await import('@shared/espn-catalogue')).ESPN_SPORTS,
+          failed: payload.failed,
+        };
+      }
+    } catch {
+      /* next transport */
+    }
+  }
+  // Offline: the bundled seed still describes the catalogue.
+  const { ESPN_LEAGUE_SEED, ESPN_SPORTS } = await import('@shared/espn-catalogue');
+  return { leagues: ESPN_LEAGUE_SEED, sports: ESPN_SPORTS };
+}
+
 async function fetchEspnScoreboards(params: { date?: string } = {}): Promise<import('@shared/sports-core').LiveMatch[]> {
   const leagues = (await import('@shared/espn-matches')).ESPN_SOCCER_LEAGUES;
   const mapper = await import('@shared/espn-matches');
@@ -549,10 +653,18 @@ export async function fetchLiveMatches(params: {
     relayError = relayRes.data?.error || relayRes.error || 'unknown error';
   }
 
-  // Leg 3: ESPN scoreboards. Highlightly is down but ESPN is a different
-  // company with a separate quota, so this is the most likely place to find
-  // live football. Additive only — see fetchEspnScoreboards.
-  const espnMatches = await fetchEspnScoreboards({ date });
+  // Leg 3: ESPN. Highlightly is down but ESPN is a different company with a
+  // separate quota, so this is the most likely place to find live sport.
+  //
+  // Football first: the 17 covered competitions have a dedicated function with
+  // a small, predictable cost. Only when that turns up nothing do we ask the
+  // full-catalogue function, which sweeps all 17 sports and is far heavier.
+  // Merging rather than replacing means a busy football day never pays for it.
+  let espnMatches = await fetchEspnScoreboards({ date });
+  if (espnMatches.length === 0) {
+    const catalogueMatches = await fetchEspnCatalogueMatches({ date });
+    if (catalogueMatches.length > 0) espnMatches = catalogueMatches;
+  }
   if (espnMatches.length > 0) {
     return {
       matches: espnMatches,

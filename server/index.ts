@@ -25,6 +25,7 @@ import {
 import { getCountriesHandler, getCountryLeaguesHandler } from "./routes/countries";
 import { getNewsHandler } from "./routes/news";
 import { getEspnScoreboardHandler, getEspnScoreboardsHandler } from "./routes/espn-scores";
+import { getEspnCatalogueHandler, getEspnCatalogueSeedHandler } from "./routes/espn-catalogue";
 import { getLeaguesHandler, getLeagueDetailHandler, getLeagueStandingsHandler, getLeagueTeamsHandler } from "./routes/leagues";
 
 export function createServer() {
@@ -76,6 +77,8 @@ export function createServer() {
   // a Highlightly outage degrades to fewer leagues rather than no scores.
   app.get("/api/espn/scoreboard", getEspnScoreboardHandler);
   app.get("/api/espn/scoreboards", getEspnScoreboardsHandler);
+  app.get("/api/espn/catalogue", getEspnCatalogueHandler);
+  app.get("/api/espn/catalogue/seed", getEspnCatalogueSeedHandler);
   app.get("/api/matches/:matchId/statistics", getMatchStatisticsHandler);
   app.get("/api/matches/:matchId/box-score", getMatchBoxScoreHandler);
   app.get("/api/live-matches/health", getLiveMatchesHealthHandler);
