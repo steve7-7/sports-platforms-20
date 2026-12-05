@@ -44,15 +44,17 @@ jobs:
 
       # Publish to a separate branch, never to the site branch: the mirror is
       # data, and the Pages build should not re-run because a score changed.
+      #
+      # This used to be peaceiris/actions-gh-pages, which failed on both of the
+      # first two scheduled runs without surfacing why. Publishing is four git
+      # commands, so do it directly: the worktree is replaced wholesale by a
+      # snapshot branch built from the previous mirror plus this run's files,
+      # and any rejection shows up in the log instead of inside an action.
+      #
+      # A whole-worktree commit also keeps the branch to data. It previously
+      # held a full copy of the app because the action published into the repo
+      # and left everything else in place.
       - name: Publish to sports-snapshots
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_branch: sports-snapshots
-          publish_dir: ./.snapshots
-          # The mirror holds many files (one per date, standings, catalogues);
-          # keep the ones this run did not touch instead of pruning them.
-          keep_files: true
-          user_name: 'snapshot-bot'
-          user_email: 'snapshot-bot@users.noreply.github.com'
-          commit_message: 'snapshot: scheduled refresh'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: "bash scripts/publish-snapshots.sh 'snapshot: scheduled refresh' --force"

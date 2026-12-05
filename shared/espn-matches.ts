@@ -54,6 +54,13 @@ export const ESPN_SOCCER_LEAGUES: EspnSoccerLeague[] = [
 ];
 
 /** Look up a league by ESPN slug, or by a name we might have stored. */
+/**
+ * Look up a covered football league.
+ *
+ * Football only. Rugby also publishes an `eng.1`, so callers resolving a league
+ * from a sport-scoped catalogue must use `sport` to disambiguate rather than
+ * matching on the slug alone.
+ */
 export function findEspnSoccerLeague(idOrSlug?: string | null): EspnSoccerLeague | null {
   if (!idOrSlug) return null;
   const key = idOrSlug.trim().toLowerCase();
@@ -64,8 +71,8 @@ export function findEspnSoccerLeague(idOrSlug?: string | null): EspnSoccerLeague
   );
 }
 
-export function espnScoreboardPath(slug: string): string {
-  return `soccer/${slug}/scoreboard`;
+export function espnScoreboardPath(slug: string, sport: string = 'soccer'): string {
+  return `${sport}/${slug}/scoreboard`;
 }
 
 /* ----------------------------- normalisation ----------------------------- */

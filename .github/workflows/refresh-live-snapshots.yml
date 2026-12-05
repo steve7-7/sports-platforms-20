@@ -1,0 +1,59 @@
+name: Refresh live scores snapshot
+
+# Keeps `live-matches.json` current. This is the file that decides whether the
+# Live Scores card shows a real score or an empty list, so it runs far more
+# often than the full mirror refresh (catalogues and news, every 30 minutes).
+#
+# It shares the `snapshots` concurrency group with the full refresh: both
+# publish to the `sports-snapshots` branch, so they must not run at the same
+# time or one would overwrite the other's files.
+#
+# GitHub does not honour a 5-minute cron exactly — scheduled jobs are queued and
+# can be delayed by several minutes under load. That is fine here: the app treats
+# a snapshot older than 3 hours as stale and demotes live rows, so a delay of
+# minutes is harmless while an outage of hours degrades honestly.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: snapshots
+  cancel-in-progress: false
+
+jobs:
+  refresh-live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The refresh script runs TypeScript through tsx, which has to be installed.
+      # `npm ci` is authoritative here: the repo's .npmrc sets legacy-peer-deps,
+      # which is what lets this lockfile install cleanly.
+      #
+      # `--ignore-scripts` keeps an install on a branch under review from running
+      # lifecycle hooks. The script needs none — tsx and esbuild ship their own
+      # binaries, verified from a clean install.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Fetch today's live scoreboard
+        env:
+          SPORTS_API_KEY: ${{ secrets.SPORTS_API_KEY }}
+          SPORTS_API_HOST: ${{ secrets.SPORTS_API_HOST }}
+          SNAPSHOT_LIVE_ONLY: '1'
+        run: ./node_modules/.bin/tsx scripts/refresh-snapshots.mjs
+
+      - name: Publish to sports-snapshots
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # Quoted: a plain `run:` scalar cannot contain ": " (the old one did,
+        # which is why GitHub produced a run with zero jobs and no log).
+        run: "bash scripts/publish-snapshots.sh 'snapshot: live scores at $(date -u +%FT%TZ)'"
