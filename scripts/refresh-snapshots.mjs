@@ -23,6 +23,8 @@
  *   SPORTS_API_BASE    default https://sports.highlightly.net
  *   SPORTS_API_HOST    optional RapidAPI host header
  *   SNAPSHOT_OUT_DIR   default .snapshots
+ *   SNAPSHOT_LIVE_ONLY set to "1" to refresh live-matches.json and exit (the
+ *                      fast-interval job; everything else changes slowly)
  *
  * Writes only files the provider actually answered for. A failed fetch leaves
  * the previous file alone rather than blanking the mirror: stale data behind a
@@ -214,6 +216,62 @@ async function main() {
     }
   }
 
+  // ---- live football scoreboards: the one file that has to be fresh ----
+  //
+  // This runs on its own, faster schedule (see refresh-live-snapshots.yml).
+  // The rest of the mirror is catalogues and news, which change hourly at most;
+  // live scores are worthless if they are 30 minutes old, so they get their own
+  // job rather than dragging the whole refresh along every few minutes.
+  //
+  // The app demotes any `live` row older than 3 hours to FT, so writing a file
+  // this job could not refresh would actively mislead. A failed fetch therefore
+  // leaves the previous file untouched, and a file with nothing in progress is
+  // only written when it actually has fixtures — never blanked.
+  for (const date of [isoDate(today)]) {
+    const qs = new URLSearchParams({ date, timezone: 'UTC', limit: '100' });
+    const res = await get(`/football/matches?${qs}`);
+    if (!res.ok) {
+      console.warn(`[snapshots] live-matches ${date}: ${res.error}`);
+      failures.push(`live-matches ${date}: ${res.error}`);
+      continue;
+    }
+    let matches;
+    try {
+      const { mapMatch } = await import('../server/lib/highlightly.ts');
+      matches = (rowsOf(res.data.data ?? res.data) ?? []).map((m) => mapMatch(m, 'UTC'));
+    } catch (err) {
+      console.warn(`[snapshots] live-matches ${date}: mapping failed (${String(err?.message || err)})`);
+      failures.push(`live-matches ${date}: mapping failed (${String(err?.message || err)})`);
+      continue;
+    }
+    if (matches.length === 0) {
+      console.warn(`[snapshots] live-matches ${date}: provider returned no fixtures`);
+      failures.push(`live-matches ${date}: provider returned no fixtures`);
+      continue;
+    }
+    matches.sort((a, b) => {
+      const order = { live: 0, halftime: 0, upcoming: 1, unknown: 2, postponed: 3, cancelled: 4, finished: 5 };
+      return (order[a.status] ?? 9) - (order[b.status] ?? 9);
+    });
+    const inProgress = matches.filter((m) => m.status === 'live' || m.status === 'halftime').length;
+    await write('live-matches', {
+      matches,
+      count: matches.length,
+      liveCount: inProgress,
+      date,
+      timezone: 'UTC',
+      updatedAt: new Date().toISOString(),
+      source: 'highlightly',
+      cached: false,
+    });
+    console.log(`[snapshots] live-matches ${date}: ${matches.length} fixtures, ${inProgress} in progress`);
+  }
+
+  if (process.env.SNAPSHOT_LIVE_ONLY === '1') {
+    console.log('[snapshots] SNAPSHOT_LIVE_ONLY=1 — stopping after the live pass');
+    return;
+  }
+
   // ---- slow-changing catalogues: cheap, and they are what the pages rank for ----
   const leagues = await get('/basketball/leagues?limit=100&offset=0');
   if (leagues.ok && rowsOf(leagues.data)) {
@@ -236,7 +294,7 @@ async function main() {
 
   // A total blackout means the key or the plan is wrong; fail the job so the
   // schedule reports it instead of silently publishing nothing forever.
-  const attempted = dates.length * 2 + 2 + NEWS_FEEDS.length;
+  const attempted = dates.length * 2 + 2 + NEWS_FEEDS.length + 1; // +1 = live matches
   if (failures.length === attempted) {
     console.error('[snapshots] every fetch failed — check SPORTS_API_KEY and the plan');
     process.exit(1);
