@@ -402,10 +402,17 @@ async function readSnapshotFile(
         for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
         const text = new TextDecoder('utf-8').decode(bytes);
         const parsed = JSON.parse(text);
-        // The Contents API exposes the commit that last touched this file,
-        // which is exactly when the snapshot was captured.
-        const commitDate = String((api.data as { git_url_commit?: unknown }).git_url_commit ?? '') || undefined;
-        return noteSnapshot(parsed.payload ?? parsed, commitDate);
+        // The Contents API returns no commit date (there is no `git_url_commit`
+        // member — the response carries sha, git_url and size only), so asking
+        // it for one always produced undefined. Every snapshot was therefore
+        // marked stale and every live row was demoted to "FT", however fresh
+        // the data actually was.
+        //
+        // The snapshot records its own capture time, so use that: the envelope
+        // wins when present, then the payload's own timestamp.
+        const pick = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+        const capturedAt = pick(parsed?.updatedAt) ?? pick(parsed?.payload?.updatedAt);
+        return noteSnapshot(parsed.payload ?? parsed, capturedAt);
       } catch {
         /* fall through to static URL */
       }
