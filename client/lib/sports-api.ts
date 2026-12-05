@@ -397,9 +397,24 @@ async function readSnapshotFile(
   return null;
 }
 
+/**
+ * Auth headers for the Supabase Edge Functions.
+ *
+ * `sb_publishable_...` keys are opaque strings, not JWTs. Supabase's docs are
+ * specific: send publishable keys on `apikey` only. Repeating the key on
+ * `Authorization: Bearer` makes the platform try to parse it as a JWT and
+ * reject the request with "Invalid JWT" before the function runs — which is
+ * exactly what a `Bearer sb_publishable_...` produced here.
+ *
+ * Legacy `eyJ...` anon keys ARE JWTs and are accepted either way, so they keep
+ * the bearer header for older gateways.
+ */
 function relayHeaders(): Record<string, string> {
-  const anon = env.VITE_SUPABASE_ANON_KEY;
-  return anon ? { apikey: anon, authorization: `Bearer ${anon}` } : {};
+  const key = env.VITE_SUPABASE_ANON_KEY;
+  if (!key) return {};
+  return key.startsWith('eyJ')
+    ? { apikey: key, authorization: `Bearer ${key}` }
+    : { apikey: key };
 }
 
 /** Normalise the various accepted payload shapes into the canonical response. */
@@ -1806,15 +1821,27 @@ export async function fetchNews(
   const query = new URLSearchParams({ feed: feedId, limit: String(limit) });
   if (params.refresh) query.set('refresh', '1');
 
+  // A source that answered with an empty list is NOT a failure — the off-season
+  // for a competition is a real answer. Remember the first empty answer so the
+  // section can show "no stories right now" instead of an error, but keep
+  // looking: another leg may hold a cached copy with stories in it.
+  let emptyAnswer: NewsResult | null = null;
+  const stashEmpty = (result: NewsResult) => {
+    if (!emptyAnswer) emptyAnswer = result;
+    return null;
+  };
+
   const server = await fetchJson(`/api/news?${query}`, SERVER_TIMEOUT_MS);
   if (server.ok && Array.isArray(server.data?.articles)) {
-    return {
+    const result: NewsResult = {
       articles: server.data.articles,
       feedId: server.data.feed?.id ?? feedId,
       header: server.data.header,
       updatedAt: server.data.updatedAt ?? new Date().toISOString(),
       source_: 'server',
     };
+    if (result.articles.length > 0) return result;
+    stashEmpty(result);
   }
 
   let relayFailure: unknown = null;
@@ -1823,13 +1850,15 @@ export async function fetchNews(
     const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
     if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
     if (res.ok && Array.isArray(res.data?.articles)) {
-      return {
+      const result: NewsResult = {
         articles: res.data.articles,
         feedId: res.data.feed?.id ?? feedId,
         header: res.data.header,
         updatedAt: res.data.updatedAt ?? new Date().toISOString(),
         source_: 'relay',
       };
+      if (result.articles.length > 0) return result;
+      stashEmpty(result);
     }
   }
 
@@ -1839,8 +1868,8 @@ export async function fetchNews(
     env.VITE_SNAPSHOT_BRANCH,
     `news-${feedId}`,
   );
-  if (Array.isArray(snapshot?.articles) && snapshot.articles.length) {
-    return {
+  if (Array.isArray(snapshot?.articles)) {
+    const result: NewsResult = {
       articles: snapshot.articles,
       feedId: snapshot.feed?.id ?? feedId,
       header: snapshot.header,
@@ -1848,7 +1877,15 @@ export async function fetchNews(
       source_: 'snapshot',
       cached: true,
     };
+    // A stale copy with stories is worth more than an empty one from today.
+    if (result.articles.length > 0) return result;
+    stashEmpty(result);
   }
+
+  // Every leg answered, and every answer was "nothing published". Report that
+  // as an empty feed rather than an error — the component knows how to render
+  // it, and the previous code turned a normal off-season into "could not load".
+  if (emptyAnswer) return emptyAnswer;
 
   throw upstreamFailure(server.data, relayFailure, 'Sports news is unavailable right now');
 }

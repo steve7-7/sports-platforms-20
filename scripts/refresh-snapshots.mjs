@@ -28,7 +28,7 @@
  * the previous file alone rather than blanking the mirror: stale data behind a
  * "Snapshot · stale" badge is better than a page with nothing to show.
  */
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const BASE = (process.env.SPORTS_API_BASE || 'https://sports.highlightly.net').replace(/\/+$/, '');
@@ -81,6 +81,17 @@ async function write(name, payload) {
   await writeFile(path.join(OUT, `${name}.json`), JSON.stringify(body, null, 0), 'utf8');
   const count = Array.isArray(payload) ? payload.length : undefined;
   console.log(`[snapshots] wrote ${name}.json${count !== undefined ? ` (${count} rows)` : ''}`);
+}
+
+/** Read the mirror's current copy of a file, or null when it is not there yet. */
+async function readExisting(name) {
+  try {
+    const text = await readFile(path.join(OUT, `${name}.json`), 'utf8');
+    const parsed = JSON.parse(text);
+    return parsed?.payload ?? parsed ?? null;
+  } catch {
+    return null;
+  }
 }
 
 async function main() {
@@ -141,6 +152,16 @@ async function main() {
     ['nfl', 'football', 'nfl'],
   ];
   const ESPN_BASE = (process.env.ESPN_API_BASE || 'https://site.api.espn.com/apis/site/v2/sports').replace(/\/+$/, '');
+  const FEED_LABELS = {
+    'premier-league': 'Premier League',
+    'champions-league': 'Champions League',
+    'la-liga': 'La Liga',
+    'serie-a': 'Serie A',
+    bundesliga: 'Bundesliga',
+    'ligue-1': 'Ligue 1',
+    nba: 'NBA',
+    nfl: 'NFL',
+  };
 
   for (const [id, sport, league] of NEWS_FEEDS) {
     const controller = new AbortController();
@@ -169,12 +190,23 @@ async function main() {
         }))
         .filter((a) => a.headline);
       if (articles.length === 0) {
-        // An empty news feed is normal in the off-season; keep whatever the
-        // mirror already had rather than overwriting it with nothing.
-        console.log(`[snapshots] news ${id}: no articles, keeping the previous file`);
-        continue;
+        // An empty answer is normal in the off-season. Preserve a copy that
+        // still has stories, but do not leave a feed with no file at all: the
+        // app treats a missing snapshot as a hard failure, so a league that has
+        // simply published nothing would look broken forever.
+        const existing = await readExisting(`news-${id}`);
+        if (Array.isArray(existing?.articles) && existing.articles.length > 0) {
+          console.log(`[snapshots] news ${id}: ESPN returned nothing, keeping ${existing.articles.length} mirrored stories`);
+          continue;
+        }
+        console.log(`[snapshots] news ${id}: no articles from ESPN and no usable mirror — writing an empty feed`);
       }
-      await write(`news-${id}`, { feed: { id, label: id }, articles, updatedAt: new Date().toISOString(), via: 'espn' });
+      await write(`news-${id}`, {
+        feed: { id, label: FEED_LABELS[id] ?? id },
+        articles,
+        updatedAt: new Date().toISOString(),
+        via: 'espn',
+      });
     } catch (err) {
       failures.push(`news ${id}: ${err?.name === 'AbortError' ? 'timed out' : String(err?.message || err)}`);
     } finally {
