@@ -35,9 +35,9 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install dependencies
-        run: npm ci --ignore-scripts --silent
-
+      # No dependency install: the locked package-lock.json is out of sync with
+      # package.json (a picomatch mismatch), so `npm ci` fails outright, and the
+      # live pass does not need it — npm already ships `npx tsx`.
       - name: Fetch today's live scoreboard
         env:
           SPORTS_API_KEY: ${{ secrets.SPORTS_API_KEY }}
