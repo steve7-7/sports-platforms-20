@@ -1,0 +1,13 @@
+name: Live min bisect
+
+on:
+  push:
+    branches: [scratch-probe]
+
+jobs:
+  refresh-live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Say hi
+        run: echo hi
