@@ -23,6 +23,7 @@ import {
   getAmericanFootballStandingsHandler,
 } from "./routes/american-football";
 import { getCountriesHandler, getCountryLeaguesHandler } from "./routes/countries";
+import { getNewsHandler } from "./routes/news";
 import { getLeaguesHandler, getLeagueDetailHandler, getLeagueStandingsHandler, getLeagueTeamsHandler } from "./routes/leagues";
 
 export function createServer() {
@@ -65,6 +66,9 @@ export function createServer() {
   // American football (NFL / NCAA FBS) — its own namespace again.
   app.get("/api/american-football/matches", getAmericanFootballMatchesHandler);
   app.get("/api/american-football/standings", getAmericanFootballStandingsHandler);
+
+  // ESPN-backed sports news, normalised to what the cards render.
+  app.get("/api/news", getNewsHandler);
   app.get("/api/matches/:matchId/statistics", getMatchStatisticsHandler);
   app.get("/api/matches/:matchId/box-score", getMatchBoxScoreHandler);
   app.get("/api/live-matches/health", getLiveMatchesHealthHandler);

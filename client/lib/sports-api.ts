@@ -65,6 +65,8 @@ const SERVER_TIMEOUT_MS = 12000;
 
 export type DataSource = 'server' | 'relay' | 'snapshot';
 
+/** Sports news is ESPN-sourced, so it carries its own small result shape. */
+
 export interface FetchMeta {
   source: DataSource;
   /** Present when the server leg failed before the relay succeeded. */
@@ -107,6 +109,19 @@ export function basketballRelayUrl(route: string, params: Record<string, string>
  * American football has its own edge function too, for the same reason as
  * basketball: a separate provider namespace with its own shapes.
  */
+/**
+ * News has its own edge function: it talks to ESPN rather than the sports
+ * provider, so it must not share that function's key or error handling.
+ */
+export function newsRelayUrl(feedId: string, params: Record<string, string> = {}): string | null {
+  const base = env.VITE_SUPABASE_URL?.replace(/\/+$/, '');
+  const fn = env.VITE_SUPABASE_NEWS_RELAY || 'sports-news';
+  if (!base) return null;
+  const search = new URLSearchParams(params);
+  search.set('feed', feedId);
+  return `${base}/functions/v1/${fn}?${search.toString()}`;
+}
+
 export function americanFootballRelayUrl(
   route: string,
   params: Record<string, string> = {},
@@ -1673,4 +1688,79 @@ export async function fetchAmericanFootballStandings(
   }
 
   throw upstreamFailure(server.data, relayFailure, 'NFL standings are unavailable right now');
+}
+
+/* ------------------------------------------------------------------ */
+/* News (ESPN)                                                          */
+/* ------------------------------------------------------------------ */
+
+export interface NewsResult {
+  articles: import('@shared/espn-news').NewsArticle[];
+  feedId: string;
+  header?: string;
+  updatedAt: string;
+  source_: DataSource;
+  cached?: boolean;
+}
+
+/**
+ * Sports news for one feed.
+ *
+ * ESPN does not send CORS headers, so the browser cannot call it directly: the
+ * dev server proxies it at /api/news, and in production the Supabase relay
+ * does. A snapshot is the last leg, same as every other feed on this site.
+ */
+export async function fetchNews(
+  feedId: string,
+  params: { limit?: number; refresh?: boolean } = {},
+): Promise<NewsResult> {
+  const limit = params.limit ?? 24;
+  const query = new URLSearchParams({ feed: feedId, limit: String(limit) });
+  if (params.refresh) query.set('refresh', '1');
+
+  const server = await fetchJson(`/api/news?${query}`, SERVER_TIMEOUT_MS);
+  if (server.ok && Array.isArray(server.data?.articles)) {
+    return {
+      articles: server.data.articles,
+      feedId: server.data.feed?.id ?? feedId,
+      header: server.data.header,
+      updatedAt: server.data.updatedAt ?? new Date().toISOString(),
+      source_: 'server',
+    };
+  }
+
+  let relayFailure: unknown = null;
+  const relay = newsRelayUrl(feedId, { limit: String(limit) });
+  if (relay) {
+    const res = await fetchJson(relay, RELAY_TIMEOUT_MS, relayHeaders());
+    if (!res.ok) relayFailure = { status: res.status, ...(res.data ?? {}) };
+    if (res.ok && Array.isArray(res.data?.articles)) {
+      return {
+        articles: res.data.articles,
+        feedId: res.data.feed?.id ?? feedId,
+        header: res.data.header,
+        updatedAt: res.data.updatedAt ?? new Date().toISOString(),
+        source_: 'relay',
+      };
+    }
+  }
+
+  const snapshot = await readSnapshotFile(
+    env.VITE_SNAPSHOT_BASE,
+    env.VITE_SNAPSHOT_REPO,
+    env.VITE_SNAPSHOT_BRANCH,
+    `news-${feedId}`,
+  );
+  if (Array.isArray(snapshot?.articles) && snapshot.articles.length) {
+    return {
+      articles: snapshot.articles,
+      feedId: snapshot.feed?.id ?? feedId,
+      header: snapshot.header,
+      updatedAt: snapshot.updatedAt ?? new Date().toISOString(),
+      source_: 'snapshot',
+      cached: true,
+    };
+  }
+
+  throw upstreamFailure(server.data, relayFailure, 'Sports news is unavailable right now');
 }
