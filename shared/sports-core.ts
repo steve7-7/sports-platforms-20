@@ -52,7 +52,11 @@ export interface LiveMatchesResponse {
   date: string;
   timezone: string;
   updatedAt: string;
-  source: "highlightly";
+  /**
+   * Which upstream answered. `espn` only ever appears where ESPN is merged in
+   * as a supplementary football source; Highlightly remains the primary.
+   */
+  source: "highlightly" | "espn";
   /** True when the payload was served from the server-side cache. */
   cached: boolean;
 }

@@ -63,7 +63,7 @@ import {
 const RELAY_TIMEOUT_MS = 15000;
 const SERVER_TIMEOUT_MS = 12000;
 
-export type DataSource = 'server' | 'relay' | 'snapshot';
+export type DataSource = 'server' | 'relay' | 'snapshot' | 'espn';
 
 /** Sports news is ESPN-sourced, so it carries its own small result shape. */
 
@@ -77,6 +77,8 @@ export interface FetchMeta {
 
 export interface LiveMatchesResult extends Omit<LiveMatchesResponse, 'source'> {
   source_: DataSource;
+  /** Upstream that produced the figures, when a leg reports one. */
+  source?: LiveMatchesResponse['source'];
   serverError?: string;
 }
 
@@ -119,6 +121,25 @@ export function newsRelayUrl(feedId: string, params: Record<string, string> = {}
   if (!base) return null;
   const search = new URLSearchParams(params);
   search.set('feed', feedId);
+  return `${base}/functions/v1/${fn}?${search.toString()}`;
+}
+
+/**
+ * ESPN scoreboards have their own edge function: a different upstream, no API
+ * key, and separate caching. Sharing the Highlightly relay's `path` parameter
+ * would send ESPN-derived paths to a function that only understands provider
+ * routes.
+ */
+export function espnScoreboardRelayUrl(
+  params: { league?: string; all?: boolean; dates?: string } = {},
+): string | null {
+  const base = env.VITE_SUPABASE_URL?.replace(/\/+$/, '');
+  const fn = env.VITE_SUPABASE_ESPN_RELAY || 'sports-espn-scoreboard';
+  if (!base) return null;
+  const search = new URLSearchParams();
+  if (params.all) search.set('all', '1');
+  else if (params.league) search.set('league', params.league);
+  if (params.dates) search.set('dates', params.dates);
   return `${base}/functions/v1/${fn}?${search.toString()}`;
 }
 
@@ -425,6 +446,54 @@ function todayUtc(): string {
 }
 
 /**
+ * ESPN scoreboards, as a supplementary football source.
+ *
+ * This is deliberately *not* a primary leg: Highlightly stays at the head of
+ * every chain. ESPN is consulted when the primary legs fail, and its fixtures
+ * are merged in so a Highlightly outage degrades to "fewer leagues" rather
+ * than "no scores".
+ *
+ * Returns [] rather than throwing: a missing supplement must never turn a
+ * working page into an error.
+ */
+async function fetchEspnScoreboards(params: { date?: string } = {}): Promise<import('@shared/sports-core').LiveMatch[]> {
+  const leagues = (await import('@shared/espn-matches')).ESPN_SOCCER_LEAGUES;
+  const mapper = await import('@shared/espn-matches');
+
+  const results = await Promise.all(
+    leagues.map(async (league) => {
+      // The browser cannot call ESPN directly (no CORS headers), so try the
+      // ESPN-relay Edge Function first — that is the production path — then the
+      // local Express route, which is what runs under `npm run dev`.
+      const dates = params.date ? params.date.replace(/-/g, '') : undefined;
+      const attempts: string[] = [];
+      const relay = espnScoreboardRelayUrl({ league: league.slug, dates });
+      if (relay) attempts.push(relay);
+      attempts.push(
+        `/api/espn/scoreboard?league=${encodeURIComponent(league.slug)}${dates ? `&dates=${dates}` : ''}`,
+      );
+
+      for (const url of attempts) {
+        try {
+          const res = await fetchJson(url, RELAY_TIMEOUT_MS, relayHeaders());
+          if (!res.ok) continue;
+          // The Edge Function returns the mapped payload; the Express route
+          // does too, but older mirrors wrap it in `payload`.
+          const payload = res.data?.payload ?? res.data;
+          const mapped = mapper.mapEspnScoreboard(payload, { leagueName: league.name }).matches;
+          if (mapped.length > 0) return mapped;
+        } catch {
+          /* try the next transport */
+        }
+      }
+      return [];
+    }),
+  );
+
+  return results.flat();
+}
+
+/**
  * Fetch live matches, trying the app server first and the relay second.
  */
 export async function fetchLiveMatches(params: {
@@ -465,7 +534,26 @@ export async function fetchLiveMatches(params: {
     relayError = relayRes.data?.error || relayRes.error || 'unknown error';
   }
 
-  // Leg 3: GitHub-hosted snapshot — the last option in firewalled networks.
+  // Leg 3: ESPN scoreboards. Highlightly is down but ESPN is a different
+  // company with a separate quota, so this is the most likely place to find
+  // live football. Additive only — see fetchEspnScoreboards.
+  const espnMatches = await fetchEspnScoreboards({ date });
+  if (espnMatches.length > 0) {
+    return {
+      matches: espnMatches,
+      count: espnMatches.length,
+      liveCount: espnMatches.filter((m) => m.status === 'live' || m.status === 'halftime').length,
+      date: date || todayUtc(),
+      timezone,
+      updatedAt: new Date().toISOString(),
+      source: 'espn',
+      cached: false,
+      source_: 'espn' as DataSource,
+      serverError: relayError ? `${serverError}. Relay: ${relayError}` : serverError,
+    };
+  }
+
+  // Leg 4: GitHub-hosted snapshot — the last option in firewalled networks.
   const snapshot = await readSnapshotFile(env.VITE_SNAPSHOT_BASE, env.VITE_SNAPSHOT_REPO, env.VITE_SNAPSHOT_BRANCH, 'live-matches');
   if (snapshot) {
     try {
