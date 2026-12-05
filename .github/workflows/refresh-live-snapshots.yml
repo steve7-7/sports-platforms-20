@@ -35,15 +35,21 @@ jobs:
         with:
           node-version: 22
 
-      # No dependency install: the locked package-lock.json is out of sync with
-      # package.json (a picomatch mismatch), so `npm ci` fails outright, and the
-      # live pass does not need it — npm already ships `npx tsx`.
+      # The refresh script runs TypeScript through tsx, which has to be installed.
+      # `npm ci` is authoritative here: the repo's .npmrc sets legacy-peer-deps,
+      # which is what lets this lockfile install cleanly.
+      #
+      # `--ignore-scripts` keeps an install on a branch under review from running
+      # lifecycle hooks. The script needs none — tsx and esbuild ship their own
+      # binaries, verified from a clean install.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Fetch today's live scoreboard
         env:
           SPORTS_API_KEY: ${{ secrets.SPORTS_API_KEY }}
           SPORTS_API_HOST: ${{ secrets.SPORTS_API_HOST }}
           SNAPSHOT_LIVE_ONLY: '1'
-        run: node scripts/refresh-snapshots.mjs
+        run: ./node_modules/.bin/tsx scripts/refresh-snapshots.mjs
 
       - name: Publish to sports-snapshots
         env:
