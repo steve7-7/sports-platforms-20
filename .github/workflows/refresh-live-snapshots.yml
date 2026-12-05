@@ -48,4 +48,6 @@ jobs:
       - name: Publish to sports-snapshots
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/publish-snapshots.sh "snapshot: live scores $(date -u +%FT%TZ)"
+        # Quoted: a plain `run:` scalar cannot contain ": " (the old one did,
+        # which is why GitHub produced a run with zero jobs and no log).
+        run: "bash scripts/publish-snapshots.sh 'snapshot: live scores at $(date -u +%FT%TZ)'"
