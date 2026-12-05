@@ -23,6 +23,8 @@ import {
   getAmericanFootballStandingsHandler,
 } from "./routes/american-football";
 import { getCountriesHandler, getCountryLeaguesHandler } from "./routes/countries";
+import { getNewsHandler } from "./routes/news";
+import { getEspnScoreboardHandler, getEspnScoreboardsHandler } from "./routes/espn-scores";
 import { getLeaguesHandler, getLeagueDetailHandler, getLeagueStandingsHandler, getLeagueTeamsHandler } from "./routes/leagues";
 
 export function createServer() {
@@ -65,6 +67,15 @@ export function createServer() {
   // American football (NFL / NCAA FBS) — its own namespace again.
   app.get("/api/american-football/matches", getAmericanFootballMatchesHandler);
   app.get("/api/american-football/standings", getAmericanFootballStandingsHandler);
+
+  // ESPN-backed sports news, normalised to what the cards render.
+  app.get("/api/news", getNewsHandler);
+
+  // ESPN scoreboards are an ADDITIONAL football source: Highlightly keeps the
+  // primary routes above and stays first in every fetch chain. These exist so
+  // a Highlightly outage degrades to fewer leagues rather than no scores.
+  app.get("/api/espn/scoreboard", getEspnScoreboardHandler);
+  app.get("/api/espn/scoreboards", getEspnScoreboardsHandler);
   app.get("/api/matches/:matchId/statistics", getMatchStatisticsHandler);
   app.get("/api/matches/:matchId/box-score", getMatchBoxScoreHandler);
   app.get("/api/live-matches/health", getLiveMatchesHealthHandler);

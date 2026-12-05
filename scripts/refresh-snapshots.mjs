@@ -127,6 +127,61 @@ async function main() {
     await write(`american-football-matches-${date}`, rows);
   }
 
+  // ---- ESPN news, so the news section still has stories when ESPN is down ----
+  // ESPN is public and needs no key; the shapes are normalised by the same
+  // mapper the server route uses, so the mirror holds ready-to-render articles.
+  const NEWS_FEEDS = [
+    ['premier-league', 'soccer', 'eng.1'],
+    ['champions-league', 'soccer', 'uefa.champions'],
+    ['la-liga', 'soccer', 'esp.1'],
+    ['serie-a', 'soccer', 'ita.1'],
+    ['bundesliga', 'soccer', 'ger.1'],
+    ['ligue-1', 'soccer', 'fra.1'],
+    ['nba', 'basketball', 'nba'],
+    ['nfl', 'football', 'nfl'],
+  ];
+  const ESPN_BASE = (process.env.ESPN_API_BASE || 'https://site.api.espn.com/apis/site/v2/sports').replace(/\/+$/, '');
+
+  for (const [id, sport, league] of NEWS_FEEDS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const res = await fetch(`${ESPN_BASE}/${sport}/${league}/news`, {
+        headers: { accept: 'application/json', 'user-agent': 'todayscores/1.0 (+https://todayscores.hyper.co.ke)' },
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        failures.push(`news ${id}: HTTP ${res.status}`);
+        continue;
+      }
+      const raw = await res.json();
+      const articles = (Array.isArray(raw?.articles) ? raw.articles : [])
+        .map((a) => ({
+          id: String(a?.id ?? a?.nowId ?? a?.headline ?? '').slice(0, 80),
+          headline: String(a?.headline ?? a?.title ?? '').trim(),
+          description: String(a?.description ?? ''),
+          published: String(a?.published ?? a?.lastModified ?? ''),
+          ...(Array.isArray(a?.images) && a.images[0]?.url ? { image: a.images[0].url } : {}),
+          ...(a?.byline ? { byline: String(a.byline) } : {}),
+          ...(a?.links?.web?.href ? { url: String(a.links.web.href) } : {}),
+          feedId: id,
+          feedLabel: id,
+        }))
+        .filter((a) => a.headline);
+      if (articles.length === 0) {
+        // An empty news feed is normal in the off-season; keep whatever the
+        // mirror already had rather than overwriting it with nothing.
+        console.log(`[snapshots] news ${id}: no articles, keeping the previous file`);
+        continue;
+      }
+      await write(`news-${id}`, { feed: { id, label: id }, articles, updatedAt: new Date().toISOString(), via: 'espn' });
+    } catch (err) {
+      failures.push(`news ${id}: ${err?.name === 'AbortError' ? 'timed out' : String(err?.message || err)}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // ---- slow-changing catalogues: cheap, and they are what the pages rank for ----
   const leagues = await get('/basketball/leagues?limit=100&offset=0');
   if (leagues.ok && rowsOf(leagues.data)) {
@@ -149,7 +204,7 @@ async function main() {
 
   // A total blackout means the key or the plan is wrong; fail the job so the
   // schedule reports it instead of silently publishing nothing forever.
-  const attempted = dates.length * 2 + 2;
+  const attempted = dates.length * 2 + 2 + NEWS_FEEDS.length;
   if (failures.length === attempted) {
     console.error('[snapshots] every fetch failed — check SPORTS_API_KEY and the plan');
     process.exit(1);
