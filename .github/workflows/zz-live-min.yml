@@ -3,11 +3,24 @@ name: Live min bisect
 on:
   push:
     branches: [scratch-probe]
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: snapshots
+  cancel-in-progress: false
 
 jobs:
   refresh-live:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Say hi
         run: echo hi
